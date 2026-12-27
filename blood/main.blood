@@ -1,5 +1,6 @@
 /// `blood run` builds a self-contained Drum.app from this package and the system SDK.
 /// `blood run -- --test` also builds the checks that need a Mac, and runs them.
+/// `blood run -- --sign "Developer ID Application: ..."` signs for distribution instead.
 namespace drum
 
 priv const FONTS: str = "../Drum/Resources/Fonts"
@@ -34,8 +35,8 @@ priv fn icon(resources: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs 
     let _ = run("/usr/bin/iconutil", ["-c", "icns", set, "-o", "$resources/Drum.icns"])?
 }
 
-/// One application around `entry`, signed for this Mac. Returns the program inside it.
-priv fn bundle(name: str, entry: str) -> str needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { ToolError, std.sys.IoError } {
+/// One application around `entry`, signed for this Mac unless an identity is given. Returns the program inside it.
+priv fn bundle(name: str, entry: str, identity: str) -> str needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { ToolError, std.sys.IoError } {
     let app = "target/$name.app"
     let resources = "$app/Contents/Resources"
     std.sys.Fs.make_dir_all("$app/Contents/MacOS")?
@@ -68,31 +69,36 @@ priv fn bundle(name: str, entry: str) -> str needs { std.sys.Process, std.sys.St
     args.push("-o")
     args.push(out.clone())
     let _ = run("/usr/bin/xcrun", args)?
-    let _ = run("/usr/bin/codesign", ["--force", "--sign", "-", app.clone()])?
+    let sign: Vec<str> = if identity.is_empty() { ["--force", "--sign", "-", app.clone()] } else {
+        ["--force", "--options", "runtime", "--timestamp", "--sign", identity.clone(), app.clone()]
+    }
+    let _ = run("/usr/bin/codesign", sign)?
     let _ = run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.clone()])?
     out
 }
 
-priv fn build(checks: bool) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { ToolError, std.sys.IoError } {
+priv fn build(checks: bool, identity: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } fails { ToolError, std.sys.IoError } {
     std.sys.Fs.make_dir_all("target")?
     let _ = run("/usr/bin/env", ["MACOSX_DEPLOYMENT_TARGET=26.0", "blood", "build", "drum.abi_open", "--emit", "staticlib"
         "--emit-header", "target/Drum.h", "--opt", "s", "-o", "target/libDrum.a"])?
-    let _ = bundle("Drum", "mac/main.m")?
+    let _ = bundle("Drum", "mac/main.m", identity)?
     std.sys.Stdio.eprintln("Built target/Drum.app")
     if !checks { return }
-    let program = bundle("DrumChecks", "tests/Checks.m")?
+    let program = bundle("DrumChecks", "tests/Checks.m", "")?
     std.sys.Stdio.eprintln(run(program, [])?.trim())
 }
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess } {
         let args = std.os.args()
-        if args.len() > 1 || (args.len() == 1 && args[0] != "--test") {
-            std.sys.Stdio.eprintln("Usage: blood run [-- --test]")
+        let testing = args.len() == 1 && args[0] == "--test"
+        let sign = args.len() == 2 && args[0] == "--sign"
+        if args.len() > 0 && !testing && !sign {
+            std.sys.Stdio.eprintln("Usage: blood run [-- --test | --sign IDENTITY]")
             return 2
         }
         try {
-            build(args.len() == 1)?
+            build(testing, if sign { args[1].clone() } else { "" })?
             0
         } catch {
             ToolError { message } => {

@@ -53,7 +53,9 @@ jobs:
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - run: blood pkg fetch
       - run: blood test
-      - run: blood run -- --test
+      - name: Build the app and check it
+        if: ${{ !cancelled() }}
+        run: blood run -- --test
       - name: Zip the app
         if: always()
         run: test -d target/Drum.app && ditto -c -k --keepParent target/Drum.app target/checks/Drum.app.zip || true

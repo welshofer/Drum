@@ -55,8 +55,8 @@ test "an exited shell says so, waits, and comes back where it was" {
         assert !a.shell.running
         a.tick(1.7)
         assert a.shell.running
-        a.insert("echo now in $$PWD\n", 1.7)
-        assert until(mut a, "now in /tmp", 1.7)
+        a.insert("echo now in $$PWD.\n", 1.7)
+        assert until(mut a, "/tmp.", 1.7)
         App.finish(move a)
     }
 }
