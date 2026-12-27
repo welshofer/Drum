@@ -34,8 +34,13 @@ struct TerminalSessionTests {
         session.startIfNeeded()
         #expect(launchedAt == directory.path)
         var local = URLComponents(url: directory, resolvingAgainstBaseURL: false)!
-        local.host = ProcessInfo.processInfo.hostName
-        #expect(TerminalWorkingDirectory.localPath(local.string) == directory.path)
+        // Shells report the kernel's host name; Foundation may use another one.
+        var name = [UInt8](repeating: 0, count: Int(MAXHOSTNAMELEN))
+        #expect(name.withUnsafeMutableBytes { gethostname($0.baseAddress!.assumingMemoryBound(to: CChar.self), $0.count) } == 0)
+        for host in [String(decoding: name.prefix { $0 != 0 }, as: UTF8.self), ProcessInfo.processInfo.hostName, "LocalHost"] {
+            local.host = host
+            #expect(TerminalWorkingDirectory.localPath(local.string) == directory.path)
+        }
         local.host = "remote.example.invalid"
         session.hostCurrentDirectoryUpdate(source: session.view, directory: local.string)
         #expect(session.restartDirectory == NSHomeDirectory())
