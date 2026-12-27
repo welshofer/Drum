@@ -82,6 +82,7 @@ final class DrumTerminalView: AccessibleTerminalView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func paste(_ sender: Any) { paste(from: .general) }
     override func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
         TerminalLinkPolicy.activate(link)
     }
