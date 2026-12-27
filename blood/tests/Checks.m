@@ -50,6 +50,55 @@ static NSBitmapImageRep *Shot(DRMTerminalView *view, NSString *name) {
     return rep;
 }
 
+/// Average colour of a rectangle in points, 0 to 1 each.
+static NSArray<NSNumber *> *Average(NSBitmapImageRep *rep, NSRect r, double scale) {
+    double sum[3] = {0};
+    NSInteger n = 0;
+    for (NSInteger y = (NSInteger)(NSMinY(r) * scale); y < (NSInteger)(NSMaxY(r) * scale); y++) {
+        for (NSInteger x = (NSInteger)(NSMinX(r) * scale); x < (NSInteger)(NSMaxX(r) * scale); x++, n++) {
+            if (x < 0 || y < 0 || x >= rep.pixelsWide || y >= rep.pixelsHigh) continue;
+            for (int k = 0; k < 3; k++) sum[k] += rep.bitmapData[(y * rep.pixelsWide + x) * 4 + k] / 255.0;
+        }
+    }
+    return @[@(sum[0] / MAX(n, 1)), @(sum[1] / MAX(n, 1)), @(sum[2] / MAX(n, 1))];
+}
+
+static void Mouse(DRMTerminalView *view, NSEventType type, NSPoint at, NSInteger clicks) {
+    NSEvent *e = [NSEvent mouseEventWithType:type location:[view convertPoint:at toView:nil] modifierFlags:0 timestamp:DRMNow()
+        windowNumber:view.window.windowNumber context:nil eventNumber:0 clickCount:clicks pressure:1];
+    if (type == NSEventTypeLeftMouseDown) [view mouseDown:e];
+    if (type == NSEventTypeLeftMouseDragged) [view mouseDragged:e];
+    if (type == NSEventTypeLeftMouseUp) [view mouseUp:e];
+}
+
+/// The first thing wrong with a laid-out page: text cut short, something outside it, or two
+/// neighbours on top of each other.
+static NSString *Untidy(NSView *view, NSView *page) {
+    NSMutableArray<NSView *> *shown = [NSMutableArray new];
+    for (NSView *sub in view.subviews) if (!sub.hidden && sub.frame.size.width > 0 && sub.frame.size.height > 0) [shown addObject:sub];
+    for (NSView *sub in shown) {
+        NSString *name = [sub isKindOfClass:NSTextField.class] ? ((NSTextField *)sub).stringValue : sub.identifier ?: sub.className;
+        NSRect frame = [sub convertRect:sub.bounds toView:page];
+        if (NSMinX(frame) < -1 || NSMaxX(frame) > NSMaxX(page.bounds) + 1) return [name stringByAppendingString:@" is outside the page"];
+        if ([sub isKindOfClass:NSTextField.class] && !((NSTextField *)sub).editable) {
+            NSTextField *label = (NSTextField *)sub;
+            NSSize need = [label.cell cellSizeForBounds:NSMakeRect(0, 0, label.bounds.size.width, 10000)];
+            if (need.height > label.bounds.size.height + 1 || (label.maximumNumberOfLines == 1 && need.width > label.bounds.size.width + 1)) {
+                return [name stringByAppendingString:@" is cut short"];
+            }
+        }
+        if ([sub isKindOfClass:NSControl.class]) continue;
+        NSString *inside = Untidy(sub, page);
+        if (inside) return inside;
+    }
+    if (![view isKindOfClass:NSStackView.class]) return nil;
+    for (NSUInteger i = 0; i < shown.count; i++) for (NSUInteger j = i + 1; j < shown.count; j++) {
+        NSRect both = NSIntersectionRect([shown[i] alignmentRectForFrame:shown[i].frame], [shown[j] alignmentRectForFrame:shown[j].frame]);
+        if (both.size.width > 1 && both.size.height > 1) return [NSString stringWithFormat:@"%@ overlaps %@", shown[i].identifier ?: shown[i].className, shown[j].identifier ?: shown[j].className];
+    }
+    return nil;
+}
+
 int main(void) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
@@ -91,7 +140,7 @@ int main(void) {
         NSString *(^text)(void) = ^{ return [core text:@"access"]; };
         Type(view, @"printf 'drum-%s\\n' check; printf '\\033]0;from the shell\\007'\r");
         Check(Until(^BOOL { return [text() containsString:@"drum-check"]; }), @"typed keys reach the shell and its answer comes back");
-        Check(Until(^BOOL { return [app.window.title isEqual:@"from the shell"]; }) || [app.window.title length] > 0, @"the shell names the window");
+        Check(Until(^BOOL { return [app.window.title isEqual:@"from the shell"]; }), @"the shell names the window");
         Type(view, @"clear; ls -G /; printf '\\033[1mbold\\033[0m \\033[3mitalic\\033[0m \\033[4:3mcurly\\033[0m ╭─╮ 漢字 😀\\n'\r");
         Until(^BOOL { return [text() containsString:@"curly"]; });
         Wait(0.3);
@@ -102,11 +151,36 @@ int main(void) {
         Wait(0.2);
         lit = Lit(Shot(view, @"crt-off"));
         Check(lit > 0.004 && lit < 0.6, [NSString stringWithFormat:@"so does the plain picture with CRT off (%.1f%% lit)", lit * 100]);
+
+        // Right way up, in the right place, in the right colours, and under the mouse.
+        Type(view, @"clear; printf '\\033[31m█\\033[0m\\nalpha beta\\n'; printf '\\033[?25l'\r");
+        Until(^BOOL { return [text() hasPrefix:@"█"]; });
+        Wait(0.3);
+        double scale = app.window.backingScaleFactor;
+        DRMGlyphs *cell = [[DRMGlyphs alloc] initWithFace:0 size:20 scale:scale];
+        double cw = cell.cellWidth / scale, ch = cell.cellHeight / scale;
+        NSBitmapImageRep *rep = Shot(view, @"corner");
+        NSArray<NSNumber *> *red = Average(rep, NSMakeRect(28, 22, cw, ch), scale), *above = Average(rep, NSMakeRect(28, 0, cw, 21), scale);
+        Check(red[0].doubleValue > 0.7 && red[1].doubleValue < 0.05 && red[2].doubleValue < 0.05 && above[0].doubleValue < 0.01,
+              [NSString stringWithFormat:@"the first cell is red, whole and in its corner (%.2f %.2f %.2f)", red[0].doubleValue, red[1].doubleValue, red[2].doubleValue]);
+        Mouse(view, NSEventTypeLeftMouseDown, NSMakePoint(28 + cw * 7.5, 22 + ch * 1.5), 2);
+        Mouse(view, NSEventTypeLeftMouseUp, NSMakePoint(28 + cw * 7.5, 22 + ch * 1.5), 2);
+        Check([[core text:@"selection"] isEqual:@"beta"], [@"a double click takes the word under it: " stringByAppendingString:[core text:@"selection"]]);
+        Mouse(view, NSEventTypeLeftMouseDown, NSMakePoint(28 + cw * 0.2, 22 + ch * 1.5), 1);
+        Mouse(view, NSEventTypeLeftMouseDragged, NSMakePoint(28 + cw * 4.9, 22 + ch * 1.5), 1);
+        Mouse(view, NSEventTypeLeftMouseUp, NSMakePoint(28 + cw * 4.9, 22 + ch * 1.5), 1);
+        Check([[core text:@"selection"] isEqual:@"alpha"], [@"a drag takes what it crosses: " stringByAppendingString:[core text:@"selection"]]);
+        Type(view, @"printf '\\033[?25h'; echo curly\r");
+        Until(^BOOL { return [text() hasSuffix:@"$ "] || [text() containsString:@"curly\n"]; });
         [core change:@"crt" to:@"true"];
+        [core change:@"colour_mode" to:@"monochrome"];
         [core change:@"preset" to:@"green"];
         [core change:@"face" to:@"ibmVGA"];
         Wait(0.2);
-        Check(Lit(Shot(view, @"green")) > 0.004, @"another phosphor and face draw too");
+        NSBitmapImageRep *green = Shot(view, @"green");
+        NSArray<NSNumber *> *whole = Average(green, view.bounds, scale);
+        // P1 green is 0.36, 1, 0.4: whatever is lit keeps those proportions.
+        Check(whole[1].doubleValue > 0.001 && fabs(whole[0].doubleValue / whole[1].doubleValue - 0.36) < 0.12, @"another phosphor and face draw too, in one colour");
         Check([core is:@"running"] && [text() containsString:@"curly"], @"and the shell and its screen were left alone");
 
         // Input methods.
@@ -121,10 +195,18 @@ int main(void) {
         // Selection, search, menus.
         [core command:@"select_all"];
         Check([[core text:@"selection"] containsString:@"curly"], @"Select All selects the session");
-        [core set:@"find" on:YES];
+        NSMenu *edit = [NSApp.mainMenu itemWithTitle:@"Edit"].submenu;
+        [edit performActionForItemAtIndex:[edit indexOfItemWithTitle:@"Find…"]];
+        Wait(0.1);
+        NSView *bar = view.superview.subviews.lastObject;
+        Check(!bar.hidden && NSContainsRect(view.superview.bounds, bar.frame) && [app.window.firstResponder isKindOfClass:NSTextView.class],
+              @"Find… opens a search field inside the window and puts the caret in it");
+        NSString *crowded = Untidy(bar, bar);
+        Check(!crowded, crowded ?: @"  with nothing cut short or overlapping");
         [core search:@"italic" options:0];
         Check([[core text:@"find"] containsString:@"of"], [@"Find counts its matches: " stringByAppendingString:[core text:@"find"]]);
-        [core set:@"find" on:NO];
+        [app.window.firstResponder doCommandBySelector:@selector(cancelOperation:)];
+        Check(bar.hidden && app.window.firstResponder == view, @"Escape closes it and gives the keyboard back");
         float size = 0, larger = 0;
         drum_font(core.app, &size);
         [core command:@"zoom_in"];
@@ -151,6 +233,8 @@ int main(void) {
             [form.view layoutSubtreeIfNeeded];
             NSView *page = ((NSScrollView *)form.view).documentView;
             Check(page.frame.size.height > 60 && page.frame.size.width > 400, [NSString stringWithFormat:@"the %@ tab lays out", tab[@"title"]]);
+            NSString *untidy = Untidy(page, page);
+            Check(!untidy, untidy ?: @"  with nothing cut short or overlapping");
             NSBitmapImageRep *rep = [page bitmapImageRepForCachingDisplayInRect:page.bounds];
             [page cacheDisplayInRect:page.bounds toBitmapImageRep:rep];
             [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}]
