@@ -4,6 +4,10 @@ The same Drum as the Swift app beside it, written in [Blood](https://github.com/
 with a thin Objective-C and Metal host. Same look, settings, shortcuts and fonts. It installs
 next to the Swift version and starts from its settings.
 
+![A shell drawn through the CRT shaders in amber](docs/tube.png)
+
+*Drawn by the headless renderer on Linux, from the same library and shaders the Mac app uses.*
+
 ## Build and run
 
 You need macOS 26, Xcode 26 or later with the Metal Toolchain

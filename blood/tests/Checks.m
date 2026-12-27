@@ -203,7 +203,7 @@ int main(void) {
               @"Find… opens a search field inside the window and puts the caret in it");
         NSString *crowded = Untidy(bar, bar);
         Check(!crowded, crowded ?: @"  with nothing cut short or overlapping");
-        [core search:@"italic" options:0];
+        [core search:@"curly" options:0];
         Check([[core text:@"find"] containsString:@"of"], [@"Find counts its matches: " stringByAppendingString:[core text:@"find"]]);
         [app.window.firstResponder doCommandBySelector:@selector(cancelOperation:)];
         Check(bar.hidden && app.window.firstResponder == view, @"Escape closes it and gives the keyboard back");
