@@ -1,0 +1,96 @@
+namespace drum
+
+priv fn sent(t: vt.Terminal, k: KeyPress) -> str {
+    let at = KeyContext { modes: t.modes(), kitty: t.kitty_flags() }
+    match k.route(at) {
+        .Encode(ev) => t.encode_key(ev, .Both).into_str_lossy(),
+        .Bytes(b) => b,
+        .Compose => "compose",
+        .Page(n) => "page $n",
+        .ToggleMeta => "toggle",
+        .Ignore => "",
+    }
+}
+
+priv fn letter(c: str, mods: u32) -> KeyPress {
+    KeyPress { code: 0, mods, text: c.clone(), shifted: if mods & MOD_SHIFT != 0 { c.upper() } else { c.clone() }, base: c.clone() }
+}
+
+priv fn fixed(code: u32, mods: u32) -> KeyPress { KeyPress { code, mods } }
+
+test "plain typing goes through the input method" {
+    let t = vt.Terminal.new(24, 80)
+    assert sent(t, letter("a", 0)) == "compose"
+    assert sent(t, letter("a", MOD_SHIFT)) == "compose"
+}
+
+test "option is meta and control makes control characters" {
+    let t = vt.Terminal.new(24, 80)
+    assert sent(t, letter("b", MOD_OPTION)) == "\u{1B}b"
+    assert sent(t, letter("b", MOD_OPTION | MOD_SHIFT)) == "\u{1B}B"
+    assert sent(t, letter("c", MOD_CTRL)) == "\u{03}"
+    assert sent(t, letter("c", MOD_CTRL | MOD_OPTION)) == "\u{1B}\u{03}"
+    assert sent(t, letter("[", MOD_CTRL)) == "\u{1B}"
+    assert sent(t, KeyPress { code: 49, mods: MOD_CTRL, text: " ", shifted: " ", base: " " }) == "\u{00}"
+    let at = KeyContext { modes: t.modes(), kitty: t.kitty_flags(), meta: false }
+    assert letter("b", MOD_OPTION).route(at) == .Compose
+    assert letter("o", MOD_OPTION | MOD_COMMAND).route(at) == .ToggleMeta
+}
+
+test "named keys use the encodings programs expect" {
+    let t = vt.Terminal.new(24, 80)
+    for (code, want) in [
+        (36u32, "\r"), (48, "\t"), (51, "\u{7F}"), (53, "\u{1B}"), (117, "\u{1B}[3~"), (126, "\u{1B}[A"),
+        (125, "\u{1B}[B"), (124, "\u{1B}[C"), (123, "\u{1B}[D"), (115, "\u{1B}[H"), (119, "\u{1B}[F"),
+        (122, "\u{1B}OP"), (96, "\u{1B}[15~"), (111, "\u{1B}[24~"), (76, "\r"),
+    ] { assert sent(t, fixed(code, 0)) == want }
+    assert sent(t, fixed(48, MOD_SHIFT)) == "\u{1B}[Z"
+    assert sent(t, fixed(124, MOD_CTRL)) == "\u{1B}[1;5C"
+    assert sent(t, fixed(123, MOD_OPTION)) == "\u{1B}[1;3D"
+    assert sent(t, fixed(51, MOD_OPTION)) == "\u{1B}\u{7F}"
+    t.feed_str("\u{1B}[?1h")
+    assert sent(t, fixed(126, 0)) == "\u{1B}OA"
+}
+
+test "page keys scroll the picture until a program wants them" {
+    let t = vt.Terminal.new(24, 80)
+    assert sent(t, fixed(116, 0)) == "page 1" && sent(t, fixed(121, MOD_SHIFT)) == "page -1"
+    assert sent(t, fixed(116, MOD_CTRL)) == "\u{1B}[5;5~"
+    t.feed_str("\u{1B}[?1049h")
+    assert sent(t, fixed(116, 0)) == "\u{1B}[5~"
+}
+
+test "command arrows and delete edit the line" {
+    let t = vt.Terminal.new(24, 80)
+    assert sent(t, fixed(123, MOD_COMMAND)) == "\u{1B}b" && sent(t, fixed(124, MOD_COMMAND)) == "\u{1B}f"
+    assert sent(t, fixed(51, MOD_COMMAND)) == "\u{15}" && sent(t, letter("q", MOD_COMMAND)) == ""
+}
+
+test "the keypad types digits until a program asks for the other kind" {
+    let t = vt.Terminal.new(24, 80)
+    let five = KeyPress { code: 87, text: "5", shifted: "5", base: "5" }
+    assert sent(t, five) == "compose"
+    t.feed_str("\u{1B}=")
+    assert sent(t, five) == "\u{1B}Ou"
+}
+
+test "kitty programs get releases, repeats and the modifier keys themselves" {
+    let t = vt.Terminal.new(24, 80)
+    let up = KeyPress { action: .Release, ..letter("a", 0) }
+    assert sent(t, up) == ""
+    t.feed_str("\u{1B}[>11u")
+    assert sent(t, up) == "\u{1B}[97;1:3u"
+    assert sent(t, KeyPress { action: .Repeat, ..fixed(126, 0) }) == "\u{1B}[1;1:2A"
+    let at = KeyContext { modes: t.modes(), kitty: t.kitty_flags() }
+    match modifier_event(56, MOD_SHIFT, at) {
+        .Encode(ev) => { assert t.encode_key(ev, .Both).into_str_lossy() == "\u{1B}[57441;2u" },
+        _ => { assert false },
+    }
+    assert modifier_event(56, MOD_SHIFT, KeyContext { modes: t.modes(), kitty: vt.KittyFlags.empty() }) == .Ignore
+}
+
+test "a composing input method keeps every key" {
+    let t = vt.Terminal.new(24, 80)
+    let at = KeyContext { modes: t.modes(), kitty: t.kitty_flags(), composing: true }
+    assert fixed(36, 0).route(at) == .Compose && fixed(123, 0).route(at) == .Compose
+}

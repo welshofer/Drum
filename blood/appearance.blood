@@ -1,0 +1,307 @@
+/// Everything the picture depends on: phosphor, tube tuning, colour mode and font.
+/// Loading is forgiving (a bad field costs only itself); sharing is strict (see profile.blood).
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub struct Range {
+    pub lo: f32
+    pub hi: f32
+}
+
+pub fn Range.has(r: Range, x: f32) -> bool { std.f32.is_finite(x) && x >= r.lo && x <= r.hi }
+
+pub const UNIT: Range = Range { lo: 0.0, hi: 1.0 }
+pub const BLOOM_RADIUS: Range = Range { lo: 0.0, hi: 8.0 }
+pub const BLOOM_STRENGTH: Range = Range { lo: 0.0, hi: 2.0 }
+pub const BARREL: Range = Range { lo: 0.0, hi: 0.15 }
+pub const WOBBLE: Range = Range { lo: 0.0, hi: 0.01 }
+pub const SCANLINES: Range = Range { lo: 0.0, hi: 0.5 }
+pub const GRILLE: Range = Range { lo: 0.0, hi: 0.3 }
+pub const VIGNETTE: Range = Range { lo: 0.0, hi: 1.5 }
+pub const BRIGHTNESS: Range = Range { lo: 0.5, hi: 2.0 }
+pub const BEZEL: Range = Range { lo: 0.0, hi: 120.0 }
+pub const FONT_SIZE: Range = Range { lo: 8.0, hi: 48.0 }
+
+/// The tube's tint in sRGB, plus how much it glows.
+@derive(Copy, Eq, Show)
+pub struct Phosphor {
+    pub red: f32 = 1.0
+    pub green: f32 = 0.69
+    pub blue: f32 = 0.16
+    pub bloom_radius: f32 = 2.5
+    pub bloom_strength: f32 = 0.75
+}
+
+pub const P3_AMBER: Phosphor = Phosphor {}
+pub const P1_GREEN: Phosphor = Phosphor { red: 0.36, green: 1.0, blue: 0.4, bloom_radius: 3.5, bloom_strength: 0.7 }
+pub const P4_WHITE: Phosphor = Phosphor { red: 0.86, green: 0.92, blue: 1.0, bloom_radius: 2.0, bloom_strength: 0.5 }
+
+pub fn Phosphor.same_tint(a: Phosphor, b: Phosphor) -> bool {
+    a.red == b.red && a.green == b.green && a.blue == b.blue
+}
+
+pub fn Phosphor.with_tint(p: Phosphor, red: f32, green: f32, blue: f32) -> Phosphor {
+    Phosphor { red: unit(red), green: unit(green), blue: unit(blue), ..p }
+}
+
+/// A colour picker can answer outside 0...1; everything downstream needs 0...1.
+pub fn unit(x: f32) -> f32 {
+    if !std.f32.is_finite(x) { return 0.0 }
+    std.f32.clamp(x, 0.0, 1.0)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Preset { Amber, Green, White, Custom }
+
+pub const PRESETS: [Preset; 4] = [.Amber, .Green, .White, .Custom]
+
+pub fn Preset.id(p: Preset) -> str {
+    match p { .Amber => "amber", .Green => "green", .White => "white", .Custom => "custom" }
+}
+
+pub fn Preset.title(p: Preset) -> str {
+    match p { .Amber => "Amber (P3)", .Green => "Green (P1)", .White => "White (P4)", .Custom => "Custom" }
+}
+
+pub fn Preset.phosphor(p: Preset) -> Option<Phosphor> {
+    match p {
+        .Amber => .Some(P3_AMBER),
+        .Green => .Some(P1_GREEN),
+        .White => .Some(P4_WHITE),
+        .Custom => .None,
+    }
+}
+
+pub fn Preset.parse(id: str) -> Option<Preset> {
+    for p in PRESETS { if p.id() == id { return .Some(p) } }
+    .None
+}
+
+/// Which preset a tint belongs to, for settings saved without one.
+pub fn Preset.of(tint: Phosphor) -> Preset {
+    for p in PRESETS {
+        if p.phosphor() is .Some(known) && known.same_tint(tint) { return p }
+    }
+    .Custom
+}
+
+@derive(Copy, Eq, Show)
+pub enum ColourMode { Monochrome, PreserveColours }
+
+pub const COLOUR_MODES: [ColourMode; 2] = [.Monochrome, .PreserveColours]
+
+pub fn ColourMode.id(m: ColourMode) -> str {
+    match m { .Monochrome => "monochrome", .PreserveColours => "preserveColours" }
+}
+
+pub fn ColourMode.title(m: ColourMode) -> str {
+    match m { .Monochrome => "Monochrome phosphor", .PreserveColours => "Preserve colours" }
+}
+
+pub fn ColourMode.parse(id: str) -> Option<ColourMode> {
+    for m in COLOUR_MODES { if m.id() == id { return .Some(m) } }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Face { GlassTTY, IbmVGA, System }
+
+pub const FACES: [Face; 3] = [.GlassTTY, .IbmVGA, .System]
+
+pub fn Face.id(f: Face) -> str {
+    match f { .GlassTTY => "glassTTY", .IbmVGA => "ibmVGA", .System => "system" }
+}
+
+pub fn Face.title(f: Face) -> str {
+    match f { .GlassTTY => "Glass TTY VT220", .IbmVGA => "IBM VGA 8×16", .System => "System monospace" }
+}
+
+/// The name the host looks up; empty means the system's monospaced face.
+pub fn Face.postscript(f: Face) -> str {
+    match f { .GlassTTY => "Glass_TTY_VT220", .IbmVGA => "Px437_IBM_VGA_8x16", .System => "" }
+}
+
+/// 20 is what Glass TTY's author recommends on a Mac; 16 is the VGA face's native cell.
+pub fn Face.default_size(f: Face) -> f32 {
+    match f { .GlassTTY => 20.0, .IbmVGA => 16.0, .System => 14.0 }
+}
+
+pub fn Face.parse(id: str) -> Option<Face> {
+    for f in FACES { if f.id() == id { return .Some(f) } }
+    .None
+}
+
+pub fn Face.valid_size(f: Face, size: f32) -> f32 {
+    if FONT_SIZE.has(size) { size } else { f.default_size() }
+}
+
+/// Every uniform the CRT chain takes, plus the switches that bypass it.
+@derive(Copy, Eq, Show)
+pub struct Crt {
+    pub enabled: bool = true
+    pub colour_mode: ColourMode = .Monochrome
+    pub phosphor: Phosphor = Phosphor {}
+    pub barrel_x: f32 = 0.02
+    pub barrel_y: f32 = 0.02
+    pub wobble: f32 = 0.0015
+    pub scanlines: f32 = 0.15
+    pub grille: f32 = 0.04
+    pub vignette: f32 = 0.25
+    /// Above 1 the core of a glyph clips toward white, which is what a hot phosphor does.
+    pub brightness: f32 = 1.45
+    pub animated: bool = true
+    pub bezel: f32 = 42.0
+}
+
+/// Tuning for a 32:9 panel: less horizontal curvature.
+pub const RIBBON: Crt = Crt { barrel_x: 0.015, barrel_y: 0.03 }
+
+/// Only the sync wobble needs a running clock.
+pub fn Crt.wobbling(c: Crt) -> bool { c.enabled && c.animated && c.wobble != 0.0 }
+
+/// What to draw with right now. Never written back to the saved settings.
+pub fn Crt.for_rendering(c: Crt, live_resize: bool, reduce_motion: bool) -> Crt {
+    Crt { animated: c.animated && !live_resize && !reduce_motion, ..c }
+}
+
+/// "Reset tube to defaults" keeps the colour choices.
+pub fn Crt.reset_tube(c: Crt) -> Crt { Crt { phosphor: c.phosphor, colour_mode: c.colour_mode } }
+
+@derive(Copy, Eq, Show)
+pub struct Appearance {
+    pub crt: Crt = Crt {}
+    pub preset: Preset = .Amber
+    pub face: Face = .GlassTTY
+    pub size: f32 = 20.0
+}
+
+// JSON. Key names match the Swift app's, so its saved settings and shared profiles both open here.
+
+priv fn number(v: std.json.Value, key: str) -> Option<f32> {
+    let .Some(field) = v.get_view(key) else { return .None }
+    let .Some(x) = field.as_f64() else { return .None }
+    .Some(x.to_f32())
+}
+
+priv fn number_in(v: std.json.Value, key: str, range: Range, fallback: f32) -> f32 {
+    let x = number(v, key) ?? fallback
+    if range.has(x) { x } else { fallback }
+}
+
+priv fn flag(v: std.json.Value, key: str) -> Option<bool> {
+    let .Some(field) = v.get_view(key) else { return .None }
+    field.as_bool()
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(field) = v.get_view(key) else { return .None }
+    field.as_str()
+}
+
+pub fn Phosphor.load(v: std.json.Value) -> Phosphor {
+    let d = Phosphor {}
+    Phosphor {
+        red: number_in(v, "red", UNIT, d.red)
+        green: number_in(v, "green", UNIT, d.green)
+        blue: number_in(v, "blue", UNIT, d.blue)
+        bloom_radius: number_in(v, "bloomRadius", BLOOM_RADIUS, d.bloom_radius)
+        bloom_strength: number_in(v, "bloomStrength", BLOOM_STRENGTH, d.bloom_strength)
+    }
+}
+
+pub fn Crt.load(v: std.json.Value) -> Crt {
+    let d = Crt {}
+    let mode = match text_of(v, "colourMode") { .Some(id) => ColourMode.parse(id) ?? d.colour_mode, .None => d.colour_mode }
+    let phosphor = match v.get_view("phosphor") { .Some(p) => Phosphor.load(p), .None => d.phosphor }
+    Crt {
+        enabled: flag(v, "enabled") ?? d.enabled
+        colour_mode: mode
+        phosphor
+        barrel_x: number_in(v, "barrelX", BARREL, d.barrel_x)
+        barrel_y: number_in(v, "barrelY", BARREL, d.barrel_y)
+        wobble: number_in(v, "wobble", WOBBLE, d.wobble)
+        scanlines: number_in(v, "scanlines", SCANLINES, d.scanlines)
+        grille: number_in(v, "grille", GRILLE, d.grille)
+        vignette: number_in(v, "vignette", VIGNETTE, d.vignette)
+        brightness: number_in(v, "brightness", BRIGHTNESS, d.brightness)
+        animated: flag(v, "animated") ?? d.animated
+        bezel: number_in(v, "bezelCornerRadius", BEZEL, d.bezel)
+    }
+}
+
+/// Keys go out sorted, as the Swift app writes shared files.
+pub fn Phosphor.write(p: Phosphor, mut w: std.json.Writer) {
+    w.begin_object()
+    w.field_f32("bloomRadius", p.bloom_radius)
+    w.field_f32("bloomStrength", p.bloom_strength)
+    w.field_f32("blue", p.blue)
+    w.field_f32("green", p.green)
+    w.field_f32("red", p.red)
+    w.end_object()
+}
+
+pub fn Crt.write(c: Crt, mut w: std.json.Writer) {
+    w.begin_object()
+    w.field_bool("animated", c.animated)
+    w.field_f32("barrelX", c.barrel_x)
+    w.field_f32("barrelY", c.barrel_y)
+    w.field_f32("bezelCornerRadius", c.bezel)
+    w.field_f32("brightness", c.brightness)
+    w.field_str("colourMode", c.colour_mode.id())
+    w.field_bool("enabled", c.enabled)
+    w.field_f32("grille", c.grille)
+    w.key("phosphor")
+    c.phosphor.write(mut w)
+    w.field_f32("scanlines", c.scanlines)
+    w.field_f32("vignette", c.vignette)
+    w.field_f32("wobble", c.wobble)
+    w.end_object()
+}
+
+pub fn Appearance.write(a: Appearance, mut w: std.json.Writer) {
+    w.begin_object()
+    w.key("crt")
+    a.crt.write(mut w)
+    w.field_str("font", a.face.id())
+    w.field_f32("fontSize", a.size)
+    w.field_str("preset", a.preset.id())
+    w.end_object()
+}
+
+/// Saved bytes, or nothing if they aren't a JSON object.
+priv fn object(bytes: [u8]) -> Option<std.json.Value> {
+    let v = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => return .None }
+    if v.is_object() { .Some(move v) } else { .None }
+}
+
+/// Which generation of the settings record the bytes came from. Tuning defaults changed twice;
+/// only values still sitting on an old default move to the new one.
+@derive(Copy, Eq)
+pub enum CrtVintage { V1, V2, V3 }
+
+pub fn Crt.restore(bytes: [u8], vintage: CrtVintage) -> Option<Crt> {
+    let .Some(v) = object(bytes) else { return .None }
+    let c = Crt.load(v)
+    if vintage == .V3 { return .Some(c) }
+    let first = vintage == .V1
+    let now = Crt {}
+    let old_barrel: f32 = if first { 0.05 } else { 0.03 }
+    if c.barrel_x == old_barrel { c.barrel_x = now.barrel_x }
+    if c.barrel_y == old_barrel { c.barrel_y = now.barrel_y }
+    if c.scanlines == (if first { 0.28 } else { 0.2 }) { c.scanlines = now.scanlines }
+    if c.grille == (if first { 0.08 } else { 0.06 }) { c.grille = now.grille }
+    if c.vignette == 0.35 { c.vignette = now.vignette }
+    if c.brightness == 1.25 { c.brightness = now.brightness }
+    .Some(c)
+}
+
+/// Put a restored tube and a restored preset back in agreement. The preset owns the tint;
+/// the bloom numbers are the user's.
+pub fn reconcile(restored: Option<Crt>, saved: Option<Preset>) -> (Crt, Preset) {
+    let crt = restored ?? Crt {}
+    let preset = saved ?? Preset.of(crt.phosphor)
+    if preset.phosphor() is .Some(p) {
+        crt.phosphor = if restored.is_none() { p } else { crt.phosphor.with_tint(p.red, p.green, p.blue) }
+    }
+    (crt, preset)
+}

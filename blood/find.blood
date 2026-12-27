@@ -1,0 +1,109 @@
+/// Find in the scrollback: plain text or a regular expression, across soft wraps.
+namespace drum
+
+pub const MAX_MATCHES: u64 = 10_000
+
+@derive(Copy, Eq, Show)
+pub struct FindOptions {
+    pub case_sensitive: bool = false
+    pub pattern: bool = false
+    pub whole_word: bool = false
+}
+
+pub struct Find {
+    pub open: bool = false
+    pub query: str = ""
+    pub options: FindOptions = FindOptions {}
+    pub matches: Vec<Vec<Span>> = []
+    pub current: Option<u64> = .None
+    pub invalid: bool = false
+    /// The screen contents these matches describe.
+    pub generation: u64 = 0
+}
+
+/// Every character of the query taken literally.
+priv fn quoted(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 && !std.text.is_ascii_alnum(b) && b != ' ' && b != '_' { out.push_byte('\\') }
+        out.push_byte(b)
+    }
+    out.into_str_lossy()
+}
+
+priv enum Engine { Fast(regex.Matcher), Full(regex.PcreMatcher), Broken }
+
+/// The linear-time engine takes nearly everything; look-around and back-references fall to the
+/// budgeted one.
+priv fn engine(query: str, o: FindOptions) -> Engine {
+    let body = if o.pattern { query.clone() } else { quoted(query) }
+    let fast = if o.case_sensitive { body.clone() } else { "(?i)$body" }
+    try { return .Fast(regex.Matcher.compile(fast, regex.CompileOptions { word: o.whole_word, budget: .Runtime })?) } catch { regex.Refused { .. } => {} }
+    let full = if o.whole_word { "(?<!\\w)(?:$body)(?!\\w)" } else { body }
+    try { .Full(regex.compile_pcre_with(full, regex.PcreOptions { case_insensitive: !o.case_sensitive })?) } catch { regex.Refused { .. } => .Broken }
+}
+
+pub fn Find.search(mut f: Find, s: vt.Screen, generation: u64) {
+    f.matches.clear()
+    f.invalid = false
+    f.generation = generation
+    if f.query.is_empty() {
+        f.current = .None
+        return
+    }
+    let e = engine(f.query, f.options)
+    if e is .Broken {
+        f.invalid = true
+        f.current = .None
+        return
+    }
+    let row: u64 = 0
+    while row < s.pages.total_rows && f.matches.len() < MAX_MATCHES {
+        let to = row
+        while to + 1 < s.pages.total_rows && wrapped(s, to) { to += 1 }
+        let line = joined_line(s, row, to)
+        f.search_line(s, e, line)
+        row = to + 1
+    }
+    f.current = if f.matches.is_empty() { .None } else { .Some(std.num.min(f.current ?? f.matches.len() - 1, f.matches.len() - 1)) }
+}
+
+priv fn Find.search_line(mut f: Find, s: vt.Screen, e: Engine, line: Line) {
+    let bytes = line.text.view_of()
+    let from: u64 = 0
+    while from <= bytes.len() && f.matches.len() < MAX_MATCHES {
+        let hit: Option<regex.Span> = match e {
+            .Fast(m) => m.find_bytes_at(bytes, from),
+            .Full(m) => m.find_at(bytes, from),
+            .Broken => .None,
+        }
+        let .Some(span) = hit else { return }
+        if span.hi > span.lo { f.matches.push(line.cells(s, span.lo, span.hi)) }
+        from = std.num.max(span.hi, from + 1)
+    }
+}
+
+/// Move to the next match (1) or the one before (-1), wrapping round.
+pub fn Find.step(mut f: Find, by: i64) {
+    let n = f.matches.len()
+    if n == 0 { return }
+    let at = (f.current ?? (if by > 0 { n - 1 } else { 0 })).to_i64()
+    f.current = .Some(((at + by + n.to_i64()) % n.to_i64()).to_u64())
+}
+
+/// Start from the last match at or above `row`, so the first hit shown is one you were near.
+pub fn Find.nearest(mut f: Find, row: u64) {
+    if f.matches.is_empty() { return }
+    let best: u64 = 0
+    for i in 0..f.matches.len() { if f.matches[i][0].row <= row { best = i } }
+    f.current = .Some(best)
+}
+
+pub fn Find.status(f: Find) -> str {
+    if f.query.is_empty() { return "" }
+    if f.invalid { return "Not a valid pattern" }
+    if f.matches.is_empty() { return "No matches" }
+    let more = if f.matches.len() == MAX_MATCHES { "+" } else { "" }
+    "${(f.current ?? 0) + 1} of ${f.matches.len()}$more"
+}

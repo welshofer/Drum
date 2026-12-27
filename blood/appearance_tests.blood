@@ -1,0 +1,104 @@
+namespace drum
+
+priv fn saved(c: Crt) -> std.bytes.Bytes {
+    let w = std.json.Writer.new()
+    c.write(mut w)
+    std.bytes.Bytes.from_vec(std.bytes.of_str(w.finish()))
+}
+
+priv fn load(json: str) -> Crt { Crt.restore(json, .V3) ?? Crt { bezel: -1.0 } }
+
+test "the defaults are the tuned values" {
+    let c = Crt {}
+    assert c.phosphor == P3_AMBER
+    assert [c.barrel_x, c.barrel_y, c.wobble, c.scanlines, c.grille] == [0.02, 0.02, 0.0015, 0.15, 0.04]
+    assert [c.vignette, c.brightness, c.bezel] == [0.25, 1.45, 42.0]
+    assert c.animated && c.enabled && c.colour_mode == .Monochrome
+    assert RIBBON.barrel_x < RIBBON.barrel_y
+}
+
+test "reduce motion and live resize stop the wobble for this frame only" {
+    let c = Crt { wobble: 0.006 }
+    assert c.for_rendering(false, false).wobbling()
+    let still = c.for_rendering(false, true)
+    assert !still.wobbling() && still.enabled && still.barrel_x == c.barrel_x
+    assert !c.for_rendering(true, false).wobbling()
+    assert c.animated && c.wobble == 0.006
+}
+
+test "settings round trip and tolerate missing keys" {
+    let c = Crt { phosphor: P1_GREEN, wobble: 0.004, enabled: false, colour_mode: .PreserveColours }
+    assert Crt.restore(saved(c).view_of(), .V3) == .Some(c)
+    let partial = load("{\"barrelX\":0.09,\"scanlines\":0.1}")
+    assert partial == Crt { barrel_x: 0.09, scanlines: 0.1 }
+    assert Crt.restore("nonsense", .V3) == .None
+    assert Crt.restore("[1]", .V3) == .None
+}
+
+test "a bad field costs only itself" {
+    let bad = load("{\"enabled\":false,\"animated\":false,\"barrelX\":1e100,\"barrelY\":-1e100,\"wobble\":1e30,\"scanlines\":-1e30,\"grille\":1e30,\"vignette\":-1e30,\"brightness\":1e30,\"bezelCornerRadius\":1e100,\"scale\":-1e30,\"phosphor\":{\"red\":1e100,\"green\":0.42,\"blue\":-1e100,\"bloomRadius\":1e100,\"bloomStrength\":-1e30}}")
+    assert bad == Crt { enabled: false, animated: false, phosphor: Phosphor { green: 0.42 } }
+    let odd = load("{\"brightness\":\"invalid\",\"colourMode\":\"sepia\",\"phosphor\":{\"red\":0.2,\"green\":0.4,\"blue\":0.6,\"bloomRadius\":5,\"bloomStrength\":0.3}}")
+    assert odd == Crt { phosphor: Phosphor { red: 0.2, green: 0.4, blue: 0.6, bloom_radius: 5.0, bloom_strength: 0.3 } }
+}
+
+test "every supported endpoint survives a round trip" {
+    for upper in [false, true] {
+        
+        let c = Crt {
+            barrel_x: BARREL.end(upper), barrel_y: BARREL.end(upper), wobble: WOBBLE.end(upper), scanlines: SCANLINES.end(upper)
+            grille: GRILLE.end(upper), vignette: VIGNETTE.end(upper), brightness: BRIGHTNESS.end(upper), bezel: BEZEL.end(upper)
+            phosphor: Phosphor { red: UNIT.end(upper), green: 0.42, blue: UNIT.end(upper), bloom_radius: BLOOM_RADIUS.end(upper), bloom_strength: BLOOM_STRENGTH.end(upper) }
+        }
+        assert Crt.restore(saved(c).view_of(), .V3) == .Some(c)
+    }
+}
+
+test "only untouched old defaults move to the new tuning" {
+    let tint = Phosphor { red: 0.12, green: 0.34, blue: 0.56, bloom_radius: 6.0, bloom_strength: 0.9 }
+    for first in [true, false] {
+        let old = Crt {
+            phosphor: tint, enabled: false, animated: false
+            barrel_x: if first { 0.05 } else { 0.03 }
+            barrel_y: 0.08
+            scanlines: if first { 0.28 } else { 0.2 }
+            grille: if first { 0.08 } else { 0.06 }
+            vignette: 0.35, brightness: 1.25
+        }
+        let vintage: CrtVintage = if first { .V1 } else { .V2 }
+        assert Crt.restore(saved(old).view_of(), vintage) == .Some(Crt { phosphor: tint, enabled: false, animated: false, barrel_y: 0.08 })
+    }
+    // The same number saved in the current record was chosen on purpose.
+    assert load("{\"barrelX\":0.03}").barrel_x == 0.03
+}
+
+test "preset and tint are brought back together" {
+    let green = Crt { phosphor: Phosphor { bloom_strength: 0.2, ..P1_GREEN }, barrel_x: 0.03 }
+    assert reconcile(.Some(green), .None) == (green, .Green)
+    let odd = Crt { phosphor: Phosphor { red: 0.22, ..green.phosphor } }
+    assert reconcile(.Some(odd), .None) == (odd, .Custom)
+    let (fixed, _) = reconcile(.Some(odd), .Some(.White))
+    assert fixed.phosphor.same_tint(P4_WHITE) && fixed.phosphor.bloom_strength == 0.2
+    assert reconcile(.None, .Some(.Green)) == (Crt { phosphor: P1_GREEN }, .Green)
+    assert reconcile(.None, .None) == (Crt {}, .Amber)
+}
+
+test "font sizes stay in range or fall back to the face" {
+    for f in FACES {
+        for size in [-1e30f32, 0.0, 7.9, 48.1, 1e30, std.f32.NAN] { assert f.valid_size(size) == f.default_size() }
+        for size in [8.0f32, 23.5, 48.0] { assert f.valid_size(size) == size }
+        assert Face.parse(f.id()) == .Some(f)
+    }
+}
+
+test "a custom tint is clamped and keeps its glow" {
+    let p = P1_GREEN.with_tint(1.4, -0.2, std.f32.NAN)
+    assert p == Phosphor { red: 1.0, green: 0.0, blue: 0.0, bloom_radius: 3.5, bloom_strength: 0.7 }
+}
+
+test "resetting the tube keeps the colour choices" {
+    let c = Crt { phosphor: P1_GREEN, colour_mode: .PreserveColours, barrel_x: 0.1, enabled: false }
+    assert c.reset_tube() == Crt { phosphor: P1_GREEN, colour_mode: .PreserveColours }
+}
+
+priv fn Range.end(r: Range, upper: bool) -> f32 { if upper { r.hi } else { r.lo } }

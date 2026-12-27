@@ -1,0 +1,79 @@
+namespace drum
+
+test "the wrapped clock keeps its precision" {
+    let late = 800_000_000.0
+    let a = wrap_time(late)
+    let b = wrap_time(late + 0.016)
+    assert a >= 0.0 && a < TIME_PERIOD.to_f32()
+    assert std.f32.abs(b - a - 0.016) < 0.001 || b < a
+}
+
+test "a flat or disabled tube moves nothing" {
+    let stage = Size { w: 1280.0, h: 400.0 }
+    let p = Point { x: 11.0, y: 390.0 }
+    assert (Crt { enabled: false }).source(p, stage, 3.0) == p
+    assert (Crt {}).source(p, Size { w: 0.0, h: 0.0 }, 3.0) == p
+    let centre = (Crt { wobble: 0.0 }).source(Point { x: 640.0, y: 200.0 }, stage, 0.0)
+    assert centre == Point { x: 640.0, y: 200.0 }
+}
+
+test "curvature reaches outward and wobble moves only sideways" {
+    let stage = Size { w: 1000.0, h: 500.0 }
+    let still = Crt { barrel_x: 0.1, barrel_y: 0.1, wobble: 0.0 }
+    let a = still.source(Point { x: 10.0, y: 10.0 }, stage, 1.0)
+    assert a.x < 10.0 && a.y < 10.0
+    let b = (Crt { wobble: 0.01, ..still }).source(Point { x: 10.0, y: 10.0 }, stage, 1.0)
+    assert b.y == a.y && b.x != a.x && std.f32.abs(b.x - a.x) <= 0.01 * 500.0
+}
+
+test "noise is deterministic and in range" {
+    for row in [0.0f32, 1.0, 399.5, 70_000.0] {
+        let n = sync_noise(row, 12.5)
+        assert n >= 0.0 && n < 1.0
+        assert n == sync_noise(row, 12.5)
+    }
+    assert sync_noise(1.0, 0.0) != sync_noise(2.0, 0.0)
+}
+
+test "power runs up and down on time" {
+    let t = Tube {}
+    t.switch(true, 10.0)
+    assert t.is_on() && t.step(10.3)
+    assert t.progress(10.0) < 0.001 && t.progress(10.35) > 0.5
+    assert !t.step(10.71)
+    assert (t.power, t.progress(11.0)) == (Power.On, 1.0)
+    t.switch(false, 20.0)
+    assert t.progress(20.15) > 0.5 && t.step(20.2) && !t.step(20.31)
+    assert t.power == .Off
+    let calm = Tube { reduce_motion: true }
+    calm.switch(true, 0.0)
+    assert calm.step(0.1) && !calm.step(0.16)
+}
+
+test "the picture opens in the second half" {
+    assert (picture_scale(0.0), picture_scale(0.45)) == (0.02, 0.02)
+    assert (picture_scale(1.0), picture_opacity(0.5), picture_opacity(0.95)) == (1.0, 0.0, 1.0)
+}
+
+test "reduced motion fades without the flyback line" {
+    let look = FrameLook { crt: Crt {}, stage: Size { w: 10.0, h: 10.0 }, scale: 2.0, time: 0.0, progress: 0.4, reduce_motion: true, fast_bloom: false }
+    let u = look.uniforms()
+    assert (u[20], u[21], u[23]) == (1.0, 0.4, 0.0)
+    look.reduce_motion = false
+    assert look.uniforms()[23] == 1.0
+}
+
+test "monochrome is brightness and colour mode is xterm" {
+    let p = vt.Palette.default_dark()
+    apply_theme(mut p, Crt {})
+    assert p.get(.Palette(11)) == vt.Rgb.new(255, 176, 41)
+    assert p.get(.Foreground) == vt.Rgb.new(255, 176, 41)
+    assert p.get(.Background) == vt.Rgb.new(0, 0, 0)
+    for i in 0u8..16 {
+        let c = p.get(.Palette(i))
+        assert c.r >= 107 && c.r > c.g && c.g > c.b
+    }
+    p.set(.Palette(1), vt.Rgb.new(1, 2, 3))
+    apply_theme(mut p, Crt { colour_mode: .PreserveColours })
+    assert (p.get(.Palette(1)), p.get(.Palette(4))) == (vt.Rgb.new(1, 2, 3), vt.Rgb.new(0, 0, 238))
+}

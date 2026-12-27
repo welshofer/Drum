@@ -1,0 +1,42 @@
+namespace drum
+
+priv fn found(t: vt.Terminal, move query: str, options: FindOptions) -> Find {
+    let f = Find { query, options }
+    f.search(screen(t), 1)
+    f
+}
+
+test "plain text is found in scrollback, over wraps, in any case" {
+    let t = vt.Terminal.new(3, 10)
+    t.feed_str("Alpha one\r\ntwo\r\nthree\r\nfour alpha five\r\n")
+    let f = found(t, "alpha", FindOptions {})
+    assert f.matches.len() == 2 && f.status() == "2 of 2"
+    assert f.matches[1] == [Span { row: 3, from: 5, to: 10 }]
+    assert found(t, "alpha", FindOptions { case_sensitive: true }).matches.len() == 1
+    assert found(t, "pha five", FindOptions {}).matches[0].len() == 2
+    assert found(t, "zebra", FindOptions {}).status() == "No matches"
+}
+
+test "patterns, whole words and special characters" {
+    let t = vt.Terminal.new(5, 60)
+    t.feed_str("cat catalog a.b axb (x) café\r\nerror 42 error 7")
+    assert found(t, "cat", FindOptions { whole_word: true }).matches.len() == 1
+    assert found(t, "a.b", FindOptions {}).matches.len() == 1 && found(t, "a.b", FindOptions { pattern: true }).matches.len() == 2
+    assert found(t, "(x)", FindOptions {}).matches.len() == 1 && found(t, "CAFÉ", FindOptions {}).matches.len() == 1
+    assert found(t, "error (\\d+)", FindOptions { pattern: true }).matches.len() == 2
+    assert found(t, "error (?=7)", FindOptions { pattern: true }).matches.len() == 1
+    assert found(t, "(oops", FindOptions { pattern: true }).status() == "Not a valid pattern"
+}
+
+test "next and previous wrap round and start near the view" {
+    let t = vt.Terminal.new(4, 20)
+    t.feed_str("x\r\nx\r\nx")
+    let f = found(t, "x", FindOptions {})
+    f.nearest(1)
+    assert f.current == .Some(1)
+    f.step(1)
+    f.step(1)
+    assert f.current == .Some(0)
+    f.step(-1)
+    assert f.current == .Some(2)
+}

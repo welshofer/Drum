@@ -1,0 +1,127 @@
+/// Reading the screen: cells by absolute row, whole lines with their soft wraps joined, and
+/// the way back from a byte of text to the cell it came from.
+namespace drum
+
+/// A wrapped line longer than this is read in part. Nobody clicks a 40,000 character word.
+pub const MAX_JOINED: u64 = 64
+
+@derive(Copy, Eq, Show)
+pub struct Spot { pub row: u64, pub col: u64 }
+
+pub fn Spot.before(a: Spot, b: Spot) -> bool { a.row < b.row || (a.row == b.row && a.col < b.col) }
+
+pub fn screen(t: vt.Terminal) -> view vt.Screen from { t } {
+    match t.modes.screen { .Primary => t.primary, .Alternate => t.alt }
+}
+
+pub fn scalar_text(cp: u32) -> str {
+    let b = std.bytes.Bytes.new()
+    let _ = b.push_scalar(cp)
+    b.into_str_lossy()
+}
+
+pub fn cell_at(s: vt.Screen, row: u64, col: u64) -> vt.Cell {
+    if row >= s.pages.total_rows || col >= s.cols { return vt.Cell.empty() }
+    let at = s.pages.locate(row)
+    vt.Cell.from_raw(std.buf.get<u64>(s.pages.pages[at.page_id.to_u64()].cells, at.cell_off + col))
+}
+
+pub fn style_of(s: vt.Screen, row: u64, c: vt.Cell) -> vt.Style {
+    let at = s.pages.locate(row)
+    vt.resolve_cell_style(c, s.pages.pages[at.page_id.to_u64()].styles.get(c.style_id()))
+}
+
+/// The cell's first scalar; 0 when nothing was written there.
+pub fn scalar_of(s: vt.Screen, row: u64, c: vt.Cell) -> u32 {
+    match c.tag() {
+        .Codepoint => c.codepoint(),
+        .Grapheme => {
+            let g = cluster(s, row, c)
+            if g.len() > 0 { g[0] } else { 0 }
+        },
+        _ => 0,
+    }
+}
+
+priv fn cluster(s: vt.Screen, row: u64, c: vt.Cell) -> [u32] {
+    let at = s.pages.locate(row)
+    s.pages.pages[at.page_id.to_u64()].graphemes.get(c.grapheme_index())
+}
+
+/// Everything in the cell: one scalar, or a base with its marks.
+pub fn push_cell(s: vt.Screen, row: u64, c: vt.Cell, mut out: std.bytes.Bytes) {
+    match c.tag() {
+        .Codepoint => { let _ = out.push_scalar(if c.codepoint() == 0 { 32 } else { c.codepoint() }) },
+        .Grapheme => for cp in cluster(s, row, c) { let _ = out.push_scalar(cp) },
+        _ => out.push_byte(0x20),
+    }
+}
+
+/// One past the last column that holds something other than blank space.
+pub fn row_end(s: vt.Screen, row: u64) -> u64 {
+    let end = s.cols
+    while end > 0 {
+        let c = cell_at(s, row, end - 1)
+        if c.width_bits() == vt.WIDE_TAIL { return end }
+        let cp = scalar_of(s, row, c)
+        if cp != 0 && cp != 32 { return end }
+        end -= 1
+    }
+    0
+}
+
+pub fn wrapped(s: vt.Screen, row: u64) -> bool { row < s.pages.total_rows && s.row_meta(row).is_wrapped() }
+
+/// The rows of the soft-wrapped line that `row` is part of, inclusive.
+pub fn line_rows(s: vt.Screen, row: u64) -> (u64, u64) {
+    let from = row
+    let to = row
+    while from > 0 && row - from < MAX_JOINED && wrapped(s, from - 1) { from -= 1 }
+    while to + 1 < s.pages.total_rows && to - row < MAX_JOINED && wrapped(s, to) { to += 1 }
+    (from, to)
+}
+
+/// Text with a cell for every byte.
+pub struct Line {
+    pub text: std.bytes.Bytes
+    pub spots: Vec<Spot>
+}
+
+pub fn Line.new() -> Line { Line { text: std.bytes.Bytes.new(), spots: [] } }
+
+pub fn Line.add(mut l: Line, s: vt.Screen, row: u64, from: u64, to: u64) {
+    for col in from..to {
+        let c = cell_at(s, row, col)
+        if c.width_bits() == vt.WIDE_TAIL || c.width_bits() == vt.WIDE_HEAD { continue }
+        let start = l.text.len()
+        push_cell(s, row, c, mut l.text)
+        for _ in start..l.text.len() { l.spots.push(Spot { row, col }) }
+    }
+}
+
+pub fn Line.str(l: Line) -> str { l.text.to_str() ?? "" }
+
+/// Rows `from..=to` as one line, trailing blanks dropped.
+pub fn joined_line(s: vt.Screen, from: u64, to: u64) -> Line {
+    let l = Line.new()
+    for row in from..to + 1 { l.add(s, row, 0, if row < to { s.cols } else { row_end(s, row) }) }
+    l
+}
+
+/// A run of cells on one row, half open.
+@derive(Copy, Eq, Show)
+pub struct Span { pub row: u64, pub from: u64, pub to: u64 }
+
+/// The cells that bytes `from..to` came from, one span per row.
+pub fn Line.cells(l: Line, s: vt.Screen, from: u64, to: u64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for i in from..std.num.min(to, l.spots.len()) {
+        let at = l.spots[i]
+        let end = at.col + (if cell_at(s, at.row, at.col).width_bits() == vt.WIDE_PRIMARY { 2 } else { 1 })
+        let last = out.len()
+        if last > 0 && out[last - 1].row == at.row { out[last - 1].to = std.num.max(out[last - 1].to, end) } else {
+            out.push(Span { row: at.row, from: at.col, to: end })
+        }
+    }
+    out
+}

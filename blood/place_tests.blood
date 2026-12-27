@@ -1,0 +1,50 @@
+namespace drum
+
+priv fn local(s: str) -> Option<str> needs { std.sys.Fs } { reported_dir(s, "Mac.local") }
+
+priv fn verdict(s: str) -> LinkVerdict needs { std.sys.Fs } { link_verdict(s, "/tmp", "/etc") }
+
+test "web links open and script links never do" {
+    provide { std.sys.SystemFs } {
+        assert verdict("https://example.com/a?b#c") == .Open("https://example.com/a?b#c")
+        assert verdict("HTTP://user@example.com:80") == .Open("HTTP://user@example.com:80")
+        for bad in ["javascript:alert(1)", "data:text/html,x", "VBScript:x", "https://", "http:///x", "no scheme", "", "https://a\u{202E}b.com", "https://x\ny"] {
+            assert verdict(bad) == .Blocked
+        }
+        assert verdict("https://example.com/${"a".repeat(MAX_LINK)}") == .Blocked
+        assert verdict("mailto:a@b.c") == .Ask { url: "mailto:a@b.c", file: false }
+    }
+}
+
+test "files that exist ask first, with or without a position" {
+    provide { std.sys.SystemFs } {
+        for text in ["/etc/passwd", "/etc/passwd:12", "/etc/passwd:12:4", "passwd", "passwd:9"] {
+            assert verdict(text) == .Ask { url: "file:///etc/passwd", file: true }
+        }
+        assert verdict("~") == .Ask { url: "file:///tmp", file: true }
+        assert verdict("/etc/no-such-file:3") == .Blocked && verdict("/etc/passwd:x") == .Blocked
+        assert file_url("/a b/ü#?") == "file:///a%20b/%C3%BC%23%3F"
+    }
+}
+
+test "only a local directory can be the next shell's home" {
+    provide { std.sys.SystemFs } {
+        assert local("file:///etc") == .Some("/etc") && local("file://localhost/etc") == .Some("/etc")
+        assert local("file://MAC.local/etc") == .Some("/etc")
+        for bad in ["file://server/etc", "file:///etc/passwd", "file:///nope", "/etc", "file://u@localhost/etc", "file:///etc?x", "file:///etc%0A", "https:///etc", ""] {
+            assert local(bad) == .None
+        }
+        assert launch_dir(.Some("/etc"), "/tmp") == "/etc" && launch_dir(.Some("/gone"), "/tmp") == "/tmp"
+        assert launch_dir(.None, "/tmp") == "/tmp"
+    }
+}
+
+test "programs write the clipboard only by invitation and never read it" {
+    assert clipboard_write("c;aGk=", true) == .Some("hi")
+    assert clipboard_write("c;aGk=", false) == .None
+    for bad in ["c;?", "c;", "nothing", "c;a", "c;/w=="] { assert clipboard_write(bad, true) == .None }
+    let big = std.enc.base64_str("a".repeat(MAX_CLIPBOARD), .Standard)
+    assert clipboard_write("c;$big", true) == .Some("a".repeat(MAX_CLIPBOARD))
+    let over = std.enc.base64_str("a".repeat(MAX_CLIPBOARD + 1), .Standard)
+    assert clipboard_write("c;$over", true) == .None
+}

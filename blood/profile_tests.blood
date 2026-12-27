@@ -1,0 +1,81 @@
+namespace drum
+
+priv fn sample() -> Profile {
+    Profile {
+        id: "a", name: "My Tube"
+        look: Appearance {
+            crt: Crt {
+                phosphor: Phosphor { red: 0.13, bloom_radius: 6.5 }, barrel_x: 0.13, animated: false
+                enabled: false, colour_mode: .PreserveColours
+            }
+            preset: .Custom, face: .IbmVGA, size: 27.0
+        }
+    }
+}
+
+priv fn refused(json: str) -> ProfileError {
+    try {
+        let _ = Profile.import(json, "x")?
+        ProfileError.TooMany
+    } catch { e => e }
+}
+
+test "a shared file brings back the same appearance" {
+    let file = sample().export()
+    assert file.starts_with("{\n  \"appearance\": {") && !file.contains("\"scale\"") && !file.contains("\"id\"")
+    let back = Profile.import(file, "b") catch { _ => return assert false }
+    assert back == Profile { id: "b", ..sample() }
+}
+
+test "factory profiles all survive sharing" {
+    let all = factory_profiles()
+    assert all.map({ p => p.name.clone() }) == ["Vintage Amber", "Green Screen", "Cool White", "Daily Driver"]
+    for p in all {
+        let back = Profile.import(p.export(), p.id.clone()) catch { _ => return assert false }
+        assert back == p
+    }
+}
+
+test "a damaged file is refused whole" {
+    let good = factory_profiles()[0].export()
+    assert refused("{}") == .InvalidAppearance
+    assert refused(" ".repeat(MAX_PROFILE_BYTES + 1)) == .TooLarge
+    assert refused(good.replace("\"version\": 1", "\"version\": 99")) == .UnsupportedVersion
+    assert refused(good.replace("drum.appearance", "other")) == .UnsupportedVersion
+    assert refused(good.replace("Vintage Amber", "bad\\nname")) == .InvalidName
+    for (from, to) in [
+        ("\"fontSize\": 20", "\"fontSize\": 100"), ("\"brightness\": 1.45", "\"brightness\": \"bright\""),
+        ("\"barrelX\": 0.02", "\"barrelX\": 0.151"), ("\"enabled\": true", "\"enabled\": 1"),
+        ("\"scanlines\"", "\"scanline\""), ("\"monochrome\"", "\"unknown\""), ("\"red\": 1", "\"red\": \"red\""),
+        ("\"red\": 1", "\"red\": 0.5"), ("\"preset\": \"amber\"", "\"preset\": \"plaid\""),
+    ] {
+        let bad = good.replace(from, to)
+        assert bad != good
+        assert refused(bad) == .InvalidAppearance
+    }
+}
+
+test "a face this version lacks becomes the system face" {
+    let file = factory_profiles()[0].export().replace("glassTTY", "a-font-this-machine-does-not-have")
+    let p = Profile.import(file, "x") catch { _ => return assert false }
+    assert (p.look.face, p.look.size) == (.System, 20.0)
+}
+
+test "names are trimmed and bounded" {
+
+    assert cleaned("  My Tube  ") == "My Tube"
+    assert cleaned("é".repeat(64)) == "é".repeat(64)
+    for bad in ["", "   ", "a".repeat(65), "tab\there", "zero\u{200B}width"] { assert cleaned(bad) == "refused" }
+}
+
+test "the saved list keeps what it can read" {
+    let two = [sample(), Profile { id: "b", ..sample() }]
+    assert load_profiles(save_profiles(two)) == two.clone()
+    let list = save_profiles([sample(), sample()])
+    assert load_profiles(list).len() == 1
+    assert load_profiles(list.replace("0.13", "\"x\"")).len() == 0
+    assert load_profiles("{}").len() == 0
+    assert load_profiles(save_profiles(factory_profiles())).len() == 0
+}
+
+priv fn cleaned(s: str) -> str { valid_name(s) catch { _ => "refused" } }

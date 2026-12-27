@@ -1,0 +1,94 @@
+/// The shell's life: launch, exit, restart, and knowing when to stop trying. No processes and
+/// no clock in here; app.blood does the launching and passes in the time.
+namespace drum
+
+pub const MAX_LAUNCH_FAILURES: u64 = 4
+/// A shell that keeps dying is not restarted forever.
+pub const MAX_RESTARTS: u64 = 5
+pub const RESTART_WINDOW: f64 = 60.0
+pub const RESTART_DELAY: f64 = 0.6
+
+pub struct Shell {
+    pub running: bool = false
+    pub launch_failed: bool = false
+    pub failures: u64 = 0
+    pub closing: bool = false
+    pub restart_at: Option<f64> = .None
+    priv restarts: Vec<f64> = []
+}
+
+pub fn Shell.can_start(s: Shell) -> bool { !s.closing && !s.running && !s.launch_failed }
+
+pub fn Shell.can_retry(s: Shell) -> bool {
+    !s.closing && s.launch_failed && s.failures < MAX_LAUNCH_FAILURES
+}
+
+/// Record a launch. A failure returns the line to print on the tube.
+pub fn Shell.launched(mut s: Shell, ok: bool) -> str {
+    s.running = ok
+    s.restart_at = .None
+    if ok {
+        s.failures = 0
+        return ""
+    }
+    s.failures += 1
+    s.launch_failed = true
+    let next = if s.can_retry() { "Use Tube → Retry Shell (⌘⇧R)." } else { "Reopen Drum to try again." }
+    "\r\n[shell launch failed. $next]\r\n"
+}
+
+/// Clears the failure so a start is allowed again. False when retrying isn't on offer.
+pub fn Shell.retry(mut s: Shell) -> bool {
+    if !s.can_retry() { return false }
+    s.launch_failed = false
+    true
+}
+
+/// ⌘R after the restart limit means it: count from zero.
+pub fn Shell.forgive(mut s: Shell) { s.restarts.clear() }
+
+/// The shell went away. Returns what to print, and schedules the next one unless it keeps dying.
+pub fn Shell.exited(mut s: Shell, status: pty.ExitStatus, now: f64) -> str {
+    s.running = false
+    s.restart_at = .None
+    if s.closing { return "" }
+    let why = describe(status)
+    s.restarts.retain({ t => now - t < RESTART_WINDOW })
+    s.restarts.push(now)
+    if s.restarts.len() > MAX_RESTARTS {
+        return "\r\n\u{1B}[1m[shell exited ($why) $MAX_RESTARTS times in a minute; not restarting. ⌘R to try again]\u{1B}[0m\r\n"
+    }
+    s.restart_at = .Some(now + RESTART_DELAY)
+    "\r\n\u{1B}[2m[shell exited ($why)] restarting…\u{1B}[0m\r\n"
+}
+
+pub fn Shell.restart_due(s: Shell, now: f64) -> bool {
+    if s.restart_at is .Some(at) { s.can_start() && now >= at } else { false }
+}
+
+pub fn describe(status: pty.ExitStatus) -> str {
+    match status {
+        .Exited(code) => "exit $code",
+        .Signaled(sig) => "signal $sig",
+        .Unknown => "termination status unavailable",
+    }
+}
+
+/// The inherited environment stays; these are the terminal's own words on top.
+pub fn shell_env(shell: str, version: str, has_lang: bool) -> Vec<(str, str)> {
+    let env: Vec<(str, str)> = [
+        ("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("SHELL", shell.clone()),
+        ("TERM_PROGRAM", "Drum"), ("TERM_PROGRAM_VERSION", version.clone()),
+    ]
+    if !has_lang { env.push(("LANG", "en_US.UTF-8")) }
+    env
+}
+
+/// Login shells are told so twice, by name (`-zsh`) and by `-l`. bash's `exec -a` sets the name;
+/// without bash the flag alone still does the job.
+pub fn shell_command(shell: str, bash: bool) -> (str, Vec<str>) {
+    if !bash { return (shell.clone(), ["-l"]) }
+    let slash = find_last(shell, "/")
+    let base: str = if slash is .Some(i) { shell[i + 1..shell.len()].clone() } else { shell.clone() }
+    ("/bin/bash", ["-p", "-c", "exec -a \"$$1\" \"$$2\" -l", "drum", "-$base", shell.clone()])
+}

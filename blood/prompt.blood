@@ -1,0 +1,118 @@
+/// Click to move the cursor inside the shell's prompt, for shells that mark their prompts
+/// (OSC 133) and say how they want the click delivered.
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub enum ClickMode { None, Absolute, Relative, Line, Multiple, Vertical }
+
+pub struct Prompt {
+    /// Between the start of input and its submission; clicks count only here.
+    pub armed: bool = false
+    pub mode: ClickMode = .None
+    pub special_keys: bool = false
+}
+
+/// `body` is everything after `133;`.
+pub fn Prompt.mark(mut p: Prompt, body: [u8]) {
+    if body.len() == 0 { return }
+    match body[0] {
+        'A' | 'N' => {
+            let meta = vt.osc_ext_parse_133_meta(body)
+            p.armed = false
+            if meta.kind != "" && meta.kind != "i" { return }
+            p.special_keys = meta.special_key ?? false
+            p.mode = match meta.click_events {
+                .Some(.Absolute) => .Absolute,
+                .Some(.Relative) => .Relative,
+                .None => match meta.cl {
+                    "line" => .Line,
+                    "m" => .Multiple,
+                    "v" | "w" => .Vertical,
+                    _ => .None,
+                },
+            }
+        },
+        'B' | 'I' => { p.armed = true },
+        'C' | 'D' => { p.armed = false },
+        _ => {},
+    }
+}
+
+/// One row's share of the editable input.
+priv struct InputRow { priv row: u64, priv start: u64, priv line: u64, priv line_start: u64 }
+
+priv fn typed_before(s: vt.Screen, row: u64, col: u64) -> u64 {
+    let n: u64 = 0
+    for c in 0..std.num.min(col, s.cols) {
+        let cell = cell_at(s, row, c)
+        if cell.semantic() is .Input && cell.width_bits() != vt.WIDE_TAIL { n += 1 }
+    }
+    n
+}
+
+/// The rows from the prompt to the end of its input. Characters count one each, and so does
+/// every line break the user typed.
+priv fn layout(s: vt.Screen, origin: u64) -> Vec<InputRow> {
+    let out: Vec<InputRow> = []
+    let offset: u64 = 0
+    let line: u64 = 0
+    let line_start: u64 = 0
+    let row = origin
+    while row < s.pages.total_rows {
+        out.push(InputRow { row, start: offset, line, line_start })
+        offset += typed_before(s, row, s.cols)
+        if row + 1 >= s.pages.total_rows { return out }
+        if !wrapped(s, row) {
+            if typed_before(s, row + 1, s.cols) == 0 { return out }
+            offset += 1
+            line += 1
+            line_start = offset
+        }
+        row += 1
+    }
+    out
+}
+
+priv fn repeat_into(mut out: std.bytes.Bytes, seq: str, n: u64) { for _ in 0..n { out.push_str(seq) } }
+
+/// The bytes that move the shell's cursor to `at`, if this click is one the prompt can take.
+pub fn Prompt.click(p: Prompt, t: vt.Terminal, at: Spot) -> Option<std.bytes.Bytes> {
+    if !p.armed || p.mode == .None || t.is_alt_screen() { return .None }
+    let s = t.primary
+    let origin: Option<u64> = .None
+    for i in 0..t.prompt_marks_len() {
+        if t.prompt_mark_at(i) is .Some(m) && m.phase is .Prompt { origin = .Some(m.abs_row) }
+    }
+    let .Some(first) = origin else { return .None }
+    let rows = layout(s, first)
+    let .Some(there) = rows.find({ r => r.row == at.row }) else { return .None }
+    let last = rows[rows.len() - 1]
+    if last.start + typed_before(s, last.row, s.cols) == 0 { return .None }
+    let out = std.bytes.Bytes.new()
+    if p.mode == .Absolute || p.mode == .Relative {
+        let y = if p.mode == .Relative { at.row - first } else { at.row.saturating_sub(s.viewport_abs_row(0)) + 1 }
+        out.push_str("\u{1B}[<0;${at.col + 1};${y}M")
+        return .Some(out)
+    }
+    let c = s.cursor
+    let cursor_row = s.live_abs_row(c.row)
+    let .Some(here) = rows.find({ r => r.row == cursor_row }) else { return .None }
+    let from = here.start + typed_before(s, cursor_row, if c.pending_wrap { s.cols } else { c.col })
+    let to = there.start + typed_before(s, at.row, at.col)
+    if from == to || (p.mode == .Line && here.line != there.line) { return .None }
+    let app = t.modes().app_cursor
+    let right = if p.special_keys { "\u{1B}[1u" } else if app { "\u{1B}OC" } else { "\u{1B}[C" }
+    let left = if p.special_keys { "\u{1B}[1;1u" } else if app { "\u{1B}OD" } else { "\u{1B}[D" }
+    if p.mode == .Vertical && !p.special_keys && here.line != there.line {
+        repeat_into(mut out, left, from - here.line_start)
+        let down = there.line > here.line
+        let up_down = if down { if app { "\u{1B}OB" } else { "\u{1B}[B" } } else if app { "\u{1B}OA" } else { "\u{1B}[A" }
+        repeat_into(mut out, up_down, if down { there.line - here.line } else { here.line - there.line })
+        repeat_into(mut out, right, to - there.line_start)
+    } else if to > from {
+        repeat_into(mut out, right, to - from)
+    } else {
+        repeat_into(mut out, left, from - to)
+    }
+    .Some(out)
+}

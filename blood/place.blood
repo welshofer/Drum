@@ -1,0 +1,151 @@
+/// What terminal output may ask of the Mac: where a new shell starts, which links open, and
+/// whether a program may touch the clipboard. All three come from untrusted output, including
+/// programs running on the far end of SSH.
+namespace drum
+
+pub const MAX_LINK: u64 = 4096
+pub const MAX_CLIPBOARD: u64 = 65_536
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    // `stat` answers for a symbolic link itself, and /tmp is one on a Mac.
+    try { std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?.kind == .Dir } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+/// The local directory an OSC 7 report names, if it names one. A remote host's path never
+/// chooses a local launch directory.
+pub fn reported_dir(report: str, hostname: str) -> Option<str> needs { std.sys.Fs } {
+    if report.len() < 7 || report[0..7].lower() != "file://" { return .None }
+    let rest = report[7..report.len()]
+    if rest.contains("?") || rest.contains("#") { return .None }
+    let .Some(slash) = find_first(rest, "/") else { return .None }
+    let host = rest[0..slash].lower()
+    if host != "" && host != "localhost" && host != hostname.lower() { return .None }
+    let path = ""
+    let ok = try { std.url.decode_segment(rest[slash..rest.len()], mut path)?; true } catch { std.Malformed { .. } => false }
+    if !ok || has_control(path) || !is_dir(path) { return .None }
+    .Some(path)
+}
+
+/// Checked again right before each launch; a stale report falls back to home.
+pub fn launch_dir(reported: Option<str>, home: str) -> str needs { std.sys.Fs } {
+    if reported is .Some(dir) && is_dir(dir) { return dir.clone() }
+    home.clone()
+}
+
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() { if is_control(c) { return true } }
+    false
+}
+
+/// What to do with a clicked link. The target is judged, never its visible label.
+@derive(Eq, Show)
+pub enum LinkVerdict {
+    Open(str)
+    Ask { url: str, file: bool }
+    Blocked
+}
+
+priv fn scheme_of(target: str) -> Option<str> {
+    let b: [u8] = target
+    if b.len() == 0 || !std.text.is_ascii_alpha(b[0]) { return .None }
+    for i in 1..b.len() {
+        let c = b[i]
+        if c == ':' { return .Some(target[0..i].lower()) }
+        if !std.text.is_ascii_alnum(c) && c != '+' && c != '-' && c != '.' { return .None }
+    }
+    .None
+}
+
+/// The host part of `scheme://user@host:port/...`; empty when there isn't one.
+priv fn url_host(target: str) -> str {
+    let .Some(at) = find_first(target, "://") else { return "" }
+    let rest = target[at + 3..target.len()]
+    let end = rest.len()
+    for stop in ["/", "?", "#", "\\"] {
+        if find_first(rest, stop) is .Some(i) && i < end { end = i }
+    }
+    let authority: str = rest[0..end].clone()
+    if find_last(authority, "@") is .Some(i) { authority = authority[i + 1..authority.len()].clone() }
+    if authority.starts_with("[") { return authority }
+    if find_first(authority, ":") is .Some(i) { authority = authority[0..i].clone() }
+    authority
+}
+
+pub fn link_verdict(target: str, home: str, cwd: str) -> LinkVerdict needs { std.sys.Fs } {
+    if target.is_empty() || target.len() > MAX_LINK || has_control(target) { return .Blocked }
+    if existing_file(target, home, cwd) is .Some(path) { return .Ask { url: file_url(path), file: true } }
+    let .Some(scheme) = scheme_of(target) else { return .Blocked }
+    match scheme {
+        "javascript" | "data" | "vbscript" => .Blocked,
+        "http" | "https" => if url_host(target).is_empty() { .Blocked } else { .Open(target.clone()) },
+        "file" => .Ask { url: target.clone(), file: true },
+        _ => .Ask { url: target.clone(), file: false },
+    }
+}
+
+/// A path as printed, possibly with `~` and a trailing `:line` or `:line:column`. Relative
+/// paths are looked up where the shell last said it was.
+pub fn existing_file(text: str, home: str, cwd: str) -> Option<str> needs { std.sys.Fs } {
+    if text.contains("://") { return .None }
+    let path = if text == "~" || text.starts_with("~/") { "${home}${text[1..text.len()]}" } else { text.clone() }
+    if !path.starts_with("/") {
+        if cwd.is_empty() { return .None }
+        path = "$cwd/$path"
+    }
+    for _ in 0..3 {
+        if path_exists(path) { return .Some(path) }
+        let .Some(shorter) = without_position(path) else { return .None }
+        path = shorter
+    }
+    .None
+}
+
+priv fn without_position(path: str) -> Option<str> {
+    let .Some(colon) = find_last(path, ":") else { return .None }
+    let digits = path[colon + 1..path.len()]
+    if digits.is_empty() || !all_digits(digits) { return .None }
+    .Some(path[0..colon].clone())
+}
+
+pub fn file_url(path: str) -> str {
+    let out = "file://"
+    let first = true
+    for part in path.split("/") {
+        if !first { out.push("/") }
+        first = false
+        std.url.encode_component(mut out, part)
+    }
+    out
+}
+
+/// Confirmation wording. The destination is shown whole because the label can say anything.
+pub fn ask_title(file: bool) -> str {
+    if file { "Open this file link?" } else { "Open this application link?" }
+}
+
+pub fn ask_detail(url: str) -> str { "Terminal output supplied this destination:\n\n$url" }
+
+/// OSC 52. Reading the clipboard is never allowed and never answered; writing is opt-in,
+/// bounded, and must be real text.
+pub fn clipboard_write(payload: [u8], allowed: bool) -> Option<str> {
+    if !allowed { return .None }
+    let .Some(semi) = std.bytes.find_byte_opt(payload, ';') else { return .None }
+    let encoded = payload[semi + 1..payload.len()]
+    if encoded.len() == 0 || encoded.len() > (MAX_CLIPBOARD + 2) / 3 * 4 { return .None }
+    let text = try { std.bytes.to_str(std.enc.base64_decode_vec(encoded, .Standard)?)? } catch { std.Malformed { .. } => return .None }
+    if text.len() > MAX_CLIPBOARD { return .None }
+    .Some(text)
+}
+
+pub fn find_first(s: str, needle: str) -> Option<u64> { try { .Some(s.find(needle)?) } catch { std.NotFound { .. } => .None } }
+
+pub fn find_last(s: str, needle: str) -> Option<u64> { try { .Some(s.rfind(needle)?) } catch { std.NotFound { .. } => .None } }
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    true
+}

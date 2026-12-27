@@ -1,0 +1,143 @@
+namespace drum
+
+priv fn with(on: [Sound]) -> Sounds {
+    let s = Sounds.new()
+    for x in on { s.options[x.index()].enabled = true }
+    s
+}
+
+test "everything is off to begin with" {
+    let a = Audio.new(Sounds.new())
+    let out: Vec<Cue> = []
+    a.set_active(true, mut out)
+    a.set_powered(true, mut out)
+    a.play(.Bell, mut out)
+    a.play(.KeyClick, mut out)
+    assert out.all({ c => c is .Stop(_) || c is .StopAll })
+    assert SOUNDS.to_vec().map({ s => Sounds.new().gain(s) }) == [0.3, 0.3, 0.25, 0.1, 0.2]
+}
+
+test "the boot tone belongs to switching on" {
+    let a = Audio.new(with([.Boot, .Bell, .KeyClick, .Hum]))
+    let out: Vec<Cue> = []
+    a.set_powered(true, mut out)
+    assert out == [Cue.StopAll]
+    out.clear()
+    a.set_active(true, mut out)
+    assert out.contains(.Play(.Boot)) && out.contains(.Loop(.Hum))
+    out.clear()
+    a.play(.Bell, mut out)
+    a.play(.KeyClick, mut out)
+    assert out == [Cue.Play(.Bell), Cue.Play(.KeyClick)]
+    out.clear()
+    a.set_active(false, mut out)
+    a.play(.Bell, mut out)
+    assert out == [Cue.StopAll]
+    out.clear()
+    a.set_active(true, mut out)
+    assert !out.contains(.Play(.Boot)) && out.contains(.Loop(.Hum))
+    a.set_powered(false, mut out)
+    out.clear()
+    a.set_powered(true, mut out)
+    assert out.contains(.Play(.Boot))
+    out.clear()
+    let quiet = with([.Hum])
+    quiet.options[Sound.Hum.index()].volume = 0.0
+    a.configure(quiet, mut out)
+    assert out.contains(.Stop(.Hum)) && !out.contains(.Loop(.Hum))
+}
+
+test "a preview ends and enables nothing" {
+    let a = Audio.new(Sounds.new())
+    let out: Vec<Cue> = []
+    a.preview(.Bell, 0.0, mut out)
+    assert out.is_empty() && a.previewing.is_none()
+    a.set_active(true, mut out)
+    a.set_powered(true, mut out)
+    out.clear()
+    a.preview(.Hum, 10.0, mut out)
+    assert out == [Cue.Preview(.Hum)]
+    assert a.preview_deadline() == .Some(11.1)
+    a.preview(.KeyClick, 10.5, mut out)
+    assert out == [Cue.Preview(.Hum), Cue.StopPreview, Cue.Preview(.KeyClick)]
+    assert a.preview_deadline() == .Some(10.85)
+    for stop in 0..4 {
+        a.preview(.Hum, 20.0, mut out)
+        if stop == 0 { a.stop_preview(mut out) }
+        if stop == 1 { a.set_powered(false, mut out); a.set_powered(true, mut out) }
+        if stop == 2 { a.configure(Sounds.new(), mut out) }
+        if stop == 3 { a.set_active(false, mut out) }
+        assert a.previewing.is_none() && a.preview_deadline().is_none()
+    }
+    assert !a.settings.option(.Hum).enabled
+}
+
+test "failures say what to try and clear on the next change" {
+    let a = Audio.new(with([.Bell]))
+    let out: Vec<Cue> = []
+    a.set_active(true, mut out)
+    a.failed("bell", mut out)
+    assert a.error == "Could not prepare terminal bell (bel). Try turning it off and on again."
+    a.configure(Sounds.new(), mut out)
+    assert a.error == ""
+    a.preview(.Hum, 0.0, mut out)
+    a.failed("preview", mut out)
+    assert a.error == "Could not play the sound preview. Try again."
+    assert a.previewing.is_none()
+    a.preview(.Bell, 0.0, mut out)
+    assert a.error == ""
+}
+
+test "sound settings round trip and clamp" {
+    let s = with([.Bell, .KeyClick])
+    s.options[Sound.KeyClick.index()].volume = 0.47
+    s.mains = 50
+    s.flyback = 15_625
+    assert Sounds.restore(s.save()) == .Some(s)
+    let loud = Sounds.restore("{\"hum\":{\"enabled\":true,\"volume\":5}}") ?? Sounds.new()
+    assert loud.option(.Hum).volume == 1.0 && !loud.option(.Bell).enabled
+    assert Sounds.restore("{\"mains\":55}") == .None
+}
+
+test "waveforms are quiet and start and end at silence" {
+    let set = Sounds.new()
+    for s in SOUNDS {
+        let peak = 0.0
+        let n = s.sample_count()
+        for i in 0..n { peak = std.f64.max(peak, std.f64.abs(set.sample(s, i))) }
+        assert peak > 0.0 && peak < 0.5
+        assert set.sample(s, 0) == 0.0
+        if !s.ambient() { assert set.sample(s, n - 1) == 0.0 }
+        let w = set.wav(s)
+        assert w.len() == 44 + n * 2
+        assert std.bytes.to_str(w.view_of()[0..4])? == "RIFF"
+    }
+}
+
+/// How much of one pitch is in a second of sound.
+priv fn amplitude(set: Sounds, which: Sound, hz: f64) -> f64 {
+    let re = 0.0
+    let im = 0.0
+    for i in 0..SAMPLE_RATE {
+        let a = TAU * hz * i.to_f64() / SAMPLE_RATE.to_f64()
+        let v = set.sample(which, i)
+        re += v * std.f64.cos(a)
+        im += v * std.f64.sin(a)
+    }
+    2.0 * std.f64.sqrt(re * re + im * im) / SAMPLE_RATE.to_f64()
+}
+
+test "pitches follow the chosen tuning" {
+    let set = Sounds.new()
+    for hz in [15_625u64, 15_734] {
+        set.flyback = hz
+        assert amplitude(set, .Flyback, hz.to_f64()) > 0.02
+        assert amplitude(set, .Flyback, 1000.0) < 0.0001
+    }
+    for hz in [50u64, 60] {
+        set.mains = hz
+        assert amplitude(set, .Hum, hz.to_f64()) > 0.09
+        assert amplitude(set, .Hum, hz.to_f64() * 2.0) > 0.03
+        assert amplitude(set, .Hum, hz.to_f64() * 3.0) > 0.01
+    }
+}

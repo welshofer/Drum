@@ -1,0 +1,147 @@
+/// Turns a Mac key press into what the shell should receive. The emulator package owns the
+/// byte encodings (xterm, kitty, keypad modes); this file owns the Mac's side of the bargain.
+namespace drum
+
+pub const MOD_SHIFT: u32 = 1
+pub const MOD_CTRL: u32 = 2
+pub const MOD_OPTION: u32 = 4
+pub const MOD_COMMAND: u32 = 8
+pub const MOD_CAPS: u32 = 16
+
+@derive(Eq, Show)
+pub struct KeyPress {
+    pub code: u32
+    pub mods: u32 = 0
+    /// What the press types, what it types with Shift alone, and what the bare key types.
+    pub text: str = ""
+    pub shifted: str = ""
+    pub base: str = ""
+    pub action: vt.KeyAction = .Press
+}
+
+@derive(Eq, Show)
+pub enum KeyRoute {
+    Encode(vt.KeyEvent)
+    /// Plain typing: let the input method decide what it means.
+    Compose
+    Page(i64)
+    Bytes(str)
+    ToggleMeta
+    Ignore
+}
+
+priv fn KeyPress.has(k: KeyPress, bit: u32) -> bool { k.mods & bit != 0 }
+
+/// Virtual key codes name positions, so they work on every layout.
+priv fn named_key(code: u32) -> Option<vt.Key> {
+    let f: Option<u8> = match code {
+        122 => .Some(1), 120 => .Some(2), 99 => .Some(3), 118 => .Some(4), 96 => .Some(5), 97 => .Some(6),
+        98 => .Some(7), 100 => .Some(8), 101 => .Some(9), 109 => .Some(10), 103 => .Some(11), 111 => .Some(12),
+        105 => .Some(13), 107 => .Some(14), 113 => .Some(15), 106 => .Some(16), 64 => .Some(17),
+        79 => .Some(18), 80 => .Some(19), 90 => .Some(20), _ => .None,
+    }
+    if f is .Some(n) { return .Some(.F(n)) }
+    let pad: Option<vt.KeypadKey> = match code {
+        82 => .Some(.Digit0), 83 => .Some(.Digit1), 84 => .Some(.Digit2), 85 => .Some(.Digit3),
+        86 => .Some(.Digit4), 87 => .Some(.Digit5), 88 => .Some(.Digit6), 89 => .Some(.Digit7),
+        91 => .Some(.Digit8), 92 => .Some(.Digit9), 65 => .Some(.Decimal), 67 => .Some(.Multiply),
+        69 => .Some(.Add), 75 => .Some(.Divide), 76 => .Some(.Enter), 78 => .Some(.Subtract),
+        81 => .Some(.Equal), _ => .None,
+    }
+    if pad is .Some(p) { return .Some(.Keypad(p)) }
+    match code {
+        36 => .Some(.Enter), 48 => .Some(.Tab), 51 => .Some(.Backspace), 53 => .Some(.Escape),
+        114 => .Some(.Insert), 117 => .Some(.Delete), 123 => .Some(.Left), 124 => .Some(.Right),
+        125 => .Some(.Down), 126 => .Some(.Up), 115 => .Some(.Home), 119 => .Some(.End),
+        116 => .Some(.PageUp), 121 => .Some(.PageDown), _ => .None,
+    }
+}
+
+/// The keypad only differs from the main keys when a program asked it to.
+priv fn plain_keypad(k: vt.Key, modes: vt.Modes, kitty: vt.KittyFlags) -> bool {
+    k is .Keypad(_) && !modes.app_keypad && kitty.is_empty()
+}
+
+pub fn KeyPress.key_mods(k: KeyPress, meta: bool) -> vt.KeyMods {
+    vt.KeyMods {
+        shift: k.has(MOD_SHIFT), ctrl: k.has(MOD_CTRL), alt: meta && k.has(MOD_OPTION)
+        super_key: k.has(MOD_COMMAND), caps_lock: k.has(MOD_CAPS)
+    }
+}
+
+priv fn first_scalar(s: str) -> Option<u32> {
+    for c in s.chars() { return .Some(c) }
+    .None
+}
+
+/// The key as a character event, for control, meta and kitty reporting.
+pub fn KeyPress.char_event(k: KeyPress, meta: bool, text: str) -> Option<vt.KeyEvent> {
+    let .Some(base) = first_scalar(if k.base.is_empty() { k.shifted } else { k.base }) else { return .None }
+    let shifted: Option<u32> = if k.has(MOD_SHIFT) { first_scalar(k.shifted) } else { .None }
+    .Some(vt.KeyEvent { key: .Char(base), mods: k.key_mods(meta), action: k.action, text: text.clone(), shifted_key: shifted })
+}
+
+pub struct KeyContext {
+    pub modes: vt.Modes
+    pub kitty: vt.KittyFlags
+    pub meta: bool = true
+    pub composing: bool = false
+}
+
+pub fn KeyPress.route(k: KeyPress, at: KeyContext) -> KeyRoute {
+    let command = k.has(MOD_COMMAND)
+    let option = k.has(MOD_OPTION)
+    if command && option && k.base == "o" { return if k.action is .Press { .ToggleMeta } else { .Ignore } }
+    if at.composing { return if k.action is .Release { .Ignore } else { .Compose } }
+    let named = named_key(k.code)
+    if k.action is .Release { return k.released(named, at) }
+    if command {
+        // The Mac's own line-editing habits, translated for a shell.
+        return match k.code {
+            123 => .Bytes("\u{1B}b"),
+            124 => .Bytes("\u{1B}f"),
+            51 => .Bytes("\u{15}"),
+            _ => .Ignore,
+        }
+    }
+    if named is .Some(key) {
+        let shaped = k.key_mods(true)
+        if (key is .PageUp || key is .PageDown) && at.modes.screen is .Primary && !at.modes.app_cursor
+            && at.kitty.is_empty() && !shaped.ctrl && !shaped.alt {
+            return .Page(if key is .PageUp { 1 } else { -1 })
+        }
+        if plain_keypad(key, at.modes, at.kitty) {
+            return if k.code == 76 { .Encode(vt.KeyEvent { key: .Enter, mods: k.key_mods(at.meta), action: k.action }) } else { .Compose }
+        }
+        let text = if key is .Keypad(_) { k.text.clone() } else { "" }
+        return .Encode(vt.KeyEvent { key, mods: k.key_mods(at.meta || !(key is .Keypad(_))), action: k.action, text })
+    }
+    if k.has(MOD_CTRL) || (option && at.meta) {
+        if k.char_event(at.meta, if k.has(MOD_CTRL) { "" } else { k.shifted }) is .Some(ev) { return .Encode(ev) }
+        return .Ignore
+    }
+    .Compose
+}
+
+/// Key-up only matters to programs that asked for it through the kitty protocol.
+priv fn KeyPress.released(k: KeyPress, named: Option<vt.Key>, at: KeyContext) -> KeyRoute {
+    if !at.kitty.event_types() || k.has(MOD_COMMAND) { return .Ignore }
+    if named is .Some(key) { return .Encode(vt.KeyEvent { key, mods: k.key_mods(true), action: .Release }) }
+    if !at.kitty.report_all() && !k.has(MOD_CTRL) && !(at.meta && k.has(MOD_OPTION)) { return .Ignore }
+    if k.char_event(at.meta, "") is .Some(ev) { return .Encode(ev) }
+    .Ignore
+}
+
+/// Shift, Control, Option and Command themselves, for programs that asked for every key.
+pub fn modifier_event(code: u32, mods: u32, at: KeyContext) -> KeyRoute {
+    if !at.kitty.report_all() { return .Ignore }
+    let (key, bit): (u32, u32) = match code {
+        56 => (57441, MOD_SHIFT), 60 => (57447, MOD_SHIFT), 59 => (57442, MOD_CTRL), 62 => (57448, MOD_CTRL),
+        58 => (57443, MOD_OPTION), 61 => (57449, MOD_OPTION), 55 => (57444, MOD_COMMAND), 54 => (57450, MOD_COMMAND),
+        57 => (57358, MOD_CAPS), _ => return .Ignore,
+    }
+    let down = mods & bit != 0
+    if !down && !at.kitty.event_types() { return .Ignore }
+    let press = KeyPress { code, mods, action: if down { .Press } else { .Release } }
+    .Encode(vt.KeyEvent { key: .Char(key), mods: press.key_mods(true), action: press.action })
+}

@@ -1,0 +1,44 @@
+namespace drum
+
+/// Everything that came through, with lifted commands written as `<code:payload>`.
+priv fn through(mut t: Tap, data: [u8], step: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let from: u64 = 0
+    while from < data.len() {
+        let chunk = data[from..std.num.min(from + step, data.len())]
+        from += step
+        let at: u64 = 0
+        while true {
+            match t.next(chunk, mut at) {
+                .Pass { start, end } => out.push_bytes(chunk[start..end]),
+                .Held => { out.push_bytes(t.held.view_of()); t.held.clear() },
+                .Osc(code) => { out.push_str("<$code:"); out.push_bytes(t.body.view_of()); out.push_str(">") },
+                .Done => break,
+            }
+        }
+    }
+    out.into_str_lossy()
+}
+
+test "ordinary output is untouched however it arrives" {
+    let text = "plain \u{1B}[31mred\u{1B}[0m \u{1B}]0;title\u{07} \u{1B}]1337;CurrentDir=/x\u{07} \u{1B}P1q#0\u{1B}\\ \u{1B}]8;;u\u{1B}\\ é"
+    for step in [1u64, 2, 3, 7, 1000] { assert through(mut Tap.new(), text, step) == text }
+}
+
+test "clipboard, prompt and image commands are lifted out" {
+    let text = "a\u{1B}]52;c;aGk=\u{07}b\u{1B}]133;A;cl=m\u{1B}\\c\u{1B}]1337;File=inline=1:QUJD\u{07}d"
+    for step in [1u64, 2, 5, 1000] {
+        assert through(mut Tap.new(), text, step) == "a<52:c;aGk=>b<133:A;cl=m>c<1337:File=inline=1:QUJD>d"
+    }
+}
+
+test "abandoned and oversized commands leave nothing behind" {
+    assert through(mut Tap.new(), "a\u{1B}]52;c;zz\u{18}b", 1) == "ab"
+    assert through(mut Tap.new(), "a\u{1B}]52;c;zz\u{1B}[1mb", 1) == "a\u{1B}[1mb"
+    let long = "a\u{1B}]52;${"x".repeat(MAX_OSC_52 + 10)}\u{07}b"
+    assert through(mut Tap.new(), long, 4096) == "ab"
+}
+
+test "an escape restarting inside an escape loses nothing" {
+    assert through(mut Tap.new(), "\u{1B}\u{1B}[A \u{1B}]\u{1B}[B", 1) == "\u{1B}\u{1B}[A \u{1B}]\u{1B}[B"
+}

@@ -1,0 +1,260 @@
+namespace drum
+
+priv fn app(shell: str) -> App {
+    App.new(move Place { home: "/", hostname: "mac", shell: shell.clone(), has_bash: true }, Saved.none())
+}
+
+priv fn did(a: App, what: str) -> u64 {
+    let n: u64 = 0
+    for e in a.effects { if e.contains("\"do\":\"$what\"") { n += 1 } }
+    n
+}
+
+priv fn screen_text(a: App) -> str {
+    let out = ""
+    for r in 0..a.pane.term.rows() { out.push("${a.pane.term.row_text(r).trim()}\n") }
+    out.trim()
+}
+
+/// Let the shell talk until the screen shows `want`.
+priv fn until(mut a: App, want: str, now: f64) -> bool needs { std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    for _ in 0..500 {
+        let _ = a.read(now)
+        if screen_text(a).contains(want) { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "power on starts a login shell that knows who it is" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        assert a.shell.running && a.fd() >= 0 && a.pid() > 0 && did(a, "shell") == 1
+        a.insert("echo \"$$0|$$TERM|$$COLORTERM|$$TERM_PROGRAM|$$TERM_PROGRAM_VERSION|$$PWD\"\n", 0.0)
+        assert until(mut a, "-sh|xterm-256color|truecolor|Drum|0.1.0|/", 0.0)
+        a.insert("stty size\n", 0.0)
+        assert until(mut a, "24 80", 0.0)
+        a.arrange(Size { w: 456.0, h: 340.0 }, 1.0, Cell { w: 10, h: 20 })
+        a.insert("stty size\n", 0.0)
+        assert until(mut a, "15 40", 0.0)
+        App.finish(move a)
+    }
+}
+
+test "an exited shell says so, waits, and comes back where it was" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        a.insert("printf '\\033]7;file:///tmp\\007\\033[?1000h\\033[?25l'; exit 3\n", 0.0)
+        assert until(mut a, "[shell exited (exit 3)] restarting…", 1.0)
+        assert !a.shell.running && a.fd() == -1 && did(a, "shell_gone") == 1
+        assert a.pane.term.modes().mouse_tracking == .None && a.pane.caret().is_some()
+        assert a.next(1.0) == 0.0
+        a.tick(1.2)
+        assert !a.shell.running
+        a.tick(1.7)
+        assert a.shell.running
+        a.insert("echo now in $$PWD\n", 1.7)
+        assert until(mut a, "now in /tmp", 1.7)
+        App.finish(move a)
+    }
+}
+
+test "a shell that keeps dying is left alone until power cycle" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/false")
+        a.power(true, 0.0)
+        let now: f64 = 0.0
+        for _ in 0..6 {
+            for _ in 0..300 {
+                if a.shell.running {
+                    let _ = a.read(now)
+                    std.sys.Clock.sleep(std.time.millis(5))
+                }
+            }
+            now += 1.0
+            a.tick(now)
+        }
+        assert !a.shell.running && a.shell.restart_at.is_none() && until(mut a, "not restarting", now)
+        a.cycle(now)
+        a.tick(now + 0.2)
+        assert !a.shell.running
+        a.tick(now + 0.4)
+        assert a.shell.running
+        App.finish(move a)
+    }
+}
+
+test "a flood is read in pieces and all of it arrives" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        a.insert("seq 1 3000; echo fin''ished\n", 0.0)
+        assert until(mut a, "finished", 0.0)
+        assert a.pane.term.scrollback_len() > 2900
+        App.finish(move a)
+    }
+}
+
+test "password prompts are guarded only while Drum is in front" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        a.activate(true)
+        a.focus(true, 0.0)
+        // A line editor turns echo off too, but not line input; only the pair means a secret.
+        a.insert("stty -echo; echo ask''ing; read x; stty echo\n", 0.0)
+        assert until(mut a, "asking", 0.0)
+        for _ in 0..50 {
+            if did(a, "secret_on") == 0 {
+                std.sys.Clock.sleep(std.time.millis(5))
+                a.focus(false, 0.0)
+                a.focus(true, 0.0)
+            }
+        }
+        assert did(a, "secret_on") > 0
+        a.activate(false)
+        assert did(a, "secret_off") > 0
+        App.finish(move a)
+    }
+}
+
+test "quitting fades once, a logout does not wait" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        assert !a.ask_quit(false, 5.0) && a.quit == .Fading(5.0 + QUIT_PAUSE)
+        a.tick(5.1)
+        assert did(a, "quit") == 0
+        a.tick(5.4)
+        assert did(a, "quit") == 1 && a.ask_quit(false, 5.4)
+        App.finish(move a)
+        let b = app("/bin/sh")
+        b.power(true, 0.0)
+        assert b.ask_quit(true, 1.0)
+        App.finish(move b)
+    }
+}
+
+test "titles, bells, clipboard and links obey their rules" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.place.home = "/tmp"
+        a.activate(true)
+        a.audio.settings.options[1].enabled = true
+        let cues: Vec<Cue> = []
+        a.audio.set_powered(true, mut cues)
+        a.pane.feed("\u{1B}]2;vim\u{07}\u{07}\u{1B}]52;c;aGk=\u{07}", 0.0)
+        a.heed()
+        assert a.title == "vim" && did(a, "title") == 1 && did(a, "bell") == 1 && did(a, "copy") == 0 && did(a, "sound") > 0
+        a.clipboard_writes = true
+        a.pane.feed("\u{1B}]52;c;aGk=\u{07}\u{1B}]2;\u{07}", 0.0)
+        a.heed()
+        assert did(a, "copy") == 1 && a.title == "Drum"
+        a.follow("https://e.com")
+        a.follow("vscode://file/x")
+        a.follow("javascript:alert(1)")
+        assert did(a, "open") == 1 && did(a, "ask") == 1 && did(a, "beep") == 1
+        App.finish(move a)
+    }
+}
+
+test "key clicks follow the keyboard and never a shortcut" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.activate(true)
+        a.audio.settings.options[2].enabled = true
+        let cues: Vec<Cue> = []
+        a.audio.set_powered(true, mut cues)
+        let before = did(a, "sound")
+        assert a.key(KeyPress { code: 0, text: "a", shifted: "a", base: "a" }, 0.0) == KEY_COMPOSE
+        assert did(a, "sound") == before + 1
+        assert a.key(KeyPress { code: 8, mods: MOD_COMMAND, text: "c", shifted: "c", base: "c" }, 0.0) == KEY_IGNORED
+        assert a.key(KeyPress { code: 0, text: "a", shifted: "a", base: "a", action: .Release }, 0.0) == KEY_IGNORED
+        assert did(a, "sound") == before + 1
+        let flip = KeyPress { code: 31, mods: MOD_COMMAND | MOD_OPTION, text: "ø", shifted: "o", base: "o" }
+        assert a.meta && a.key(flip, 0.0) == KEY_TAKEN && !a.meta
+        App.finish(move a)
+    }
+}
+
+test "an idle terminal sleeps, and only what moves is redrawn" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.look.crt.animated = false
+        a.tube.power = .On
+        assert a.next(10.0) == 0.0
+        assert a.draw(10.0) & FRAME_QUADS != 0
+        assert a.next(10.0) == -1.0
+        assert a.draw(10.1) & FRAME_QUADS == 0
+        a.focus(true, 11.0)
+        let _ = a.draw(11.0)
+        assert a.next(11.0) > 0.2 && a.next(11.0) <= 0.25
+        a.look.crt.animated = true
+        assert a.next(11.01) == 0.0 && a.draw(11.01) == 0
+        a.visible = false
+        assert a.next(11.02) == -1.0
+        App.finish(move a)
+    }
+}
+
+test "search keeps up with output and brings the match into view" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.pane.feed("needle\r\n${"x\r\n".repeat(100)}", 0.0)
+        a.open_find(true)
+        a.search("needle", FindOptions {}, 0.0)
+        assert a.pane.find.status() == "1 of 1" && a.pane.term.viewport_offset() > 50
+        a.pane.feed("needle\r\n", 0.1)
+        a.tick(0.1)
+        assert a.pane.find.matches.len() == 1
+        a.tick(0.4)
+        assert a.pane.find.matches.len() == 2 && did(a, "find") == 1
+        App.finish(move a)
+    }
+}
+
+test "settings from the Swift app open here, old and new" {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("home", "/Users/j")
+    w.field_bool("lang", false)
+    w.field_bool("clipboard", true)
+    w.key("saved")
+    w.begin_object()
+    w.field_str("crt.v2", "{\"barrelX\":0.03,\"scanlines\":0.4,\"phosphor\":{\"red\":0.36,\"green\":1,\"blue\":0.4,\"bloomRadius\":1,\"bloomStrength\":0.7}}")
+    w.field_str("preset", "\"green\"")
+    w.field_str("font", "\"ibmVGA\"")
+    w.field_str("fontSize", "99")
+    w.end_object()
+    w.end_object()
+    let (place, saved) = read_opening(std.bytes.of_str(w.finish()))
+    assert place.home == "/Users/j" && !place.has_lang && saved.clipboard
+    let look = saved.appearance()
+    assert look.preset == .Green && look.face == .IbmVGA && look.size == 16.0
+    assert look.crt.barrel_x == 0.02 && look.crt.scanlines == 0.4 && look.crt.phosphor.bloom_radius == 1.0
+    let (_, junk) = read_opening(std.bytes.of_str("nope"))
+    assert junk.appearance() == Appearance {} && junk.profiles().is_empty()
+}
+
+test "accessible text counts the way AppKit does" {
+    let p = Pane.new(Crt {})
+    let _ = p.arrange(Size { w: 156.0, h: 100.0 }, 1.0, Cell { w: 10, h: 20 })
+    p.feed("a漢😀b\r\n12345678901234\u{1B}[1;9H", 0.0)
+    let a = Access.of(p.term, 1)
+    // The caret sits two blanks past the text, and those blanks count.
+    assert a.text == "a漢😀b  \n12345678901234\n" || a.text == "a漢😀b  \n12345678901234"
+    assert a.lines[0] == TextRange { at: 0, length: 7 } && a.lines[1].at == 8 && a.lines[2].at == 18
+    assert a.caret_line == 0 && a.selected == TextRange { at: 7, length: 0 }
+    p.term.set_selection(selection_of(Spot { row: 0, col: 1 }, Spot { row: 0, col: 4 }))
+    let b = Access.of(p.term, 2)
+    assert b.selected == TextRange { at: 1, length: 3 }
+    assert b.line_at(0) == 0 && b.line_at(8) == 1 && b.line_at(19) == 2
+}
+
+test "dropped paths are one shell word each" {
+    assert shell_word("/Users/j/My File (1).txt") == "/Users/j/My\\ File\\ \\(1\\).txt"
+    assert shell_word("/tmp/é.txt") == "/tmp/é.txt" && shell_word("a\nb'c") == "'a\nb'\\''c'"
+    assert shell_word("$$x;~") == "\\$$x\\;\\~"
+}

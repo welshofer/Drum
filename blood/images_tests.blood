@@ -1,0 +1,48 @@
+namespace drum
+
+priv fn gif(w: u8, h: u8) -> Vec<u8> {
+    let b = std.bytes.of_str("GIF89a")
+    for x in [w, 0, h, 0] { b.push(x) }
+    while b.len() < 40 { b.push(7u8) }
+    b
+}
+
+priv fn osc(args: str, bytes: [u8]) -> str { "File=$args:${std.enc.base64_str(bytes, .Standard)}" }
+
+test "an inline image reaches the screen and its own bytes come back" {
+    let file = gif(100, 50)
+    let m = InlineImage.parse(osc("name=eA==;inline=1", file)) ?? { assert false; return }
+    let cell = Cell { w: 10, h: 20 }
+    assert m.cells(cell, 80, 24) == (10, 3)
+    let t = vt.Terminal.new(24, 80)
+    t.resize_with_pixels(vt.GridSize.new(24, 80), .Some(vt.PixelSize.new(800, 480)))
+    t.feed(m.command(cell, 80, 24).view_of())
+    let placed = t.kitty_placements_sorted(false)
+    assert placed.len() == 1 && placed[0].cols == 10 && placed[0].rows == 3
+    match t.sink.kitty.images[0].root {
+        .Png { bytes, width, .. } => { assert width == 100 && std.bytes.eq(unwrapped(bytes.view_of()), file) },
+        _ => { assert false },
+    }
+}
+
+test "sizes follow the request, in proportion and inside the window" {
+    let cell = Cell { w: 10, h: 20 }
+    for (args, want) in [
+        ("inline=1;width=20", (20u64, 5u64)), ("inline=1;height=2", (8, 2)), ("inline=1;width=50%", (40, 10)),
+        ("inline=1;width=200px", (20, 5)), ("inline=1;width=4;height=9;preserveAspectRatio=0", (4, 9)),
+        ("inline=1;width=20;height=2", (8, 2)),
+    ] {
+        let m = InlineImage.parse(osc(args, gif(100, 50))) ?? { assert false; return }
+        assert m.cells(cell, 80, 24) == want
+    }
+    let big = InlineImage.parse(osc("inline=1", gif(255, 255))) ?? { assert false; return }
+    assert big.cells(cell, 10, 24) == (10, 5)
+}
+
+test "downloads, garbage and unknown files are ignored" {
+    for bad in [osc("inline=0", gif(9, 9)), "File=inline=1:!!!", "File=inline=1", osc("inline=1", std.bytes.of_str("hello there, this is not an image")), "Other=1"] {
+        assert InlineImage.parse(bad).is_none()
+    }
+    let jpeg: Vec<u8> = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0, 60, 0, 90, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9, 9]
+    assert image_size(jpeg) == .Some((90, 60))
+}

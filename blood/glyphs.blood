@@ -1,0 +1,286 @@
+/// The glyph atlas. Blood decides which cluster lives where and draws the shapes that must meet
+/// exactly at cell edges; the host only rasterizes font text into the slot it is given.
+namespace drum
+
+pub const ATLAS_SIDE: u64 = 2048
+/// A cluster longer than this is a program misbehaving, not a character.
+pub const MAX_CLUSTER: u64 = 96
+
+pub const FACE_BOLD: u8 = 1
+pub const FACE_ITALIC: u8 = 2
+
+@derive(Copy, Eq, Show)
+pub struct Slot { pub x: u32, pub y: u32, pub w: u32, pub h: u32 }
+
+@derive(Eq, Show)
+pub enum Job {
+    /// Draw `text` with the font's own shaper; `cells` is how many columns it owns.
+    Text { slot: Slot, text: str, face: u8, cells: u64 }
+    /// Copy this coverage, one byte per pixel, straight in.
+    Shape { slot: Slot, coverage: Vec<u8> }
+}
+
+/// Cell geometry in device pixels, from the host's font.
+@derive(Copy, Eq, Show)
+pub struct Cell {
+    pub w: u32 = 10
+    pub h: u32 = 20
+    /// From the top of the cell down to the baseline.
+    pub baseline: f32 = 16.0
+    pub underline: f32 = 17.0
+    pub thickness: f32 = 1.0
+}
+
+/// Room around a glyph for overhang: italics, accents, and marks taller than the cell.
+pub fn Cell.pad(c: Cell) -> u32 { std.num.max(2, c.h / 6) }
+
+pub struct Atlas {
+    pub cell: Cell = Cell {}
+    /// The host clears its texture when this changes.
+    pub generation: u64 = 1
+    pub jobs: Vec<Job> = []
+    priv slots: Map<str, Slot>
+    /// Nearly all text is ASCII, and that skips the lookup by name.
+    priv ascii: Vec<Option<Slot>>
+    priv x: u32 = 0
+    priv y: u32 = 0
+}
+
+pub fn Atlas.new() -> Atlas { Atlas { slots: Map.new(), ascii: Vec.filled(512, .None) } }
+
+pub fn Atlas.reset(mut a: Atlas, cell: Cell) {
+    a.cell = cell
+    a.generation += 1
+    a.jobs.clear()
+    a.slots = Map.new()
+    a.ascii = Vec.filled(512, .None)
+    a.x = 0
+    a.y = 0
+}
+
+/// The slot for a cluster, queueing its drawing the first time. `None` when the atlas is full.
+pub fn Atlas.glyph(mut a: Atlas, text: str, face: u8, cells: u64) -> Option<Slot> {
+    let key = "$face:$cells:$text"
+    if a.known(key) is .Some(s) { return .Some(s) }
+    let .Some(slot) = a.place(cells) else { return .None }
+    let art = art_of(text)
+    if art is .Some(cp) {
+        a.jobs.push(.Shape { slot, coverage: draw_art(cp, cells, a.cell) })
+    } else {
+        a.jobs.push(.Text { slot, text: text.clone(), face, cells })
+    }
+    a.slots.insert(key, slot)
+    .Some(slot)
+}
+
+/// One cell's worth of an underline, tiled along a run so its rhythm never breaks.
+pub fn Atlas.underline(mut a: Atlas, style: UnderlineStyle) -> Option<Slot> {
+    let key = "u:$style"
+    if a.known(key) is .Some(s) { return .Some(s) }
+    let .Some(slot) = a.place(1) else { return .None }
+    let prims: Vec<ArtPrim> = []
+    underline_prims(style, 1, a.cell.w.to_f32(), a.cell.h.to_f32(), a.cell.underline / a.cell.h.to_f32(), mut prims)
+    a.jobs.push(.Shape { slot, coverage: draw_prims(prims, 1, a.cell) })
+    a.slots.insert(key, slot)
+    .Some(slot)
+}
+
+priv fn Atlas.known(a: Atlas, key: str) -> Option<Slot> {
+    try { .Some(a.slots.get(key)?) } catch { std.NotFound { .. } => .None }
+}
+
+/// One printable ASCII character in one cell.
+pub fn Atlas.ascii_glyph(mut a: Atlas, c: u8, face: u8) -> Option<Slot> {
+    let at = face.to_u64() * 128 + c.to_u64()
+    if a.ascii[at] is .Some(s) { return .Some(s) }
+    let slot = a.glyph(scalar_text(c.to_u32()), face, 1)
+    a.ascii[at] = slot
+    slot
+}
+
+priv fn Atlas.place(mut a: Atlas, cells: u64) -> Option<Slot> {
+    let pad = a.cell.pad()
+    let w = a.cell.w * cells.to_u32() + pad * 2
+    let h = a.cell.h + pad * 2
+    let side = ATLAS_SIDE.to_u32()
+    if w > side || h > side { return .None }
+    if a.x + w > side {
+        a.x = 0
+        a.y += h
+    }
+    if a.y + h > side { return .None }
+    let slot = Slot { x: a.x, y: a.y, w, h }
+    a.x += w
+    .Some(slot)
+}
+
+/// The single codepoint this cluster is, when it is one we draw ourselves.
+priv fn art_of(text: str) -> Option<u32> {
+    let found: Option<u32> = .None
+    for c in text.chars() {
+        if found.is_some() { return .None }
+        found = .Some(c)
+    }
+    if found is .Some(cp) && is_cell_art(cp) { found } else { .None }
+}
+
+priv fn draw_art(cp: u32, cells: u64, cell: Cell) -> Vec<u8> {
+    let list = cell_art_prims(cp, (cell.w * cells.to_u32()).to_f32(), cell.h.to_f32())
+    let prims: Vec<ArtPrim> = []
+    let round = cp >= 0x256d && cp <= 0x2570
+    for i in 0..list.len() { if list.get(i) is .Some(p) { prims.push(if round { p.on_the_line(cell) } else { p }) } }
+    draw_prims(prims, cells, cell)
+}
+
+/// Straight lines are moved onto whole pixels; a rounded corner has to end exactly where they are.
+priv fn ArtPrim.on_the_line(p: ArtPrim, cell: Cell) -> ArtPrim {
+    let mx = cell.w.to_f32() * 0.5
+    let my = cell.h.to_f32() * 0.5
+    let half = ca_light_t(cell.h.to_f32()) * 0.5
+    let nx = snap(mx - half) + half
+    let ny = snap(my - half) + half
+    match p {
+        .Quad { x0, y0, cx: _, cy: _, x1, y1, thickness } => {
+            let _ = (x0, y1)
+            .Quad { x0: nx, y0, cx: nx, cy: ny, x1, y1: ny, thickness }
+        },
+        _ => p,
+    }
+}
+
+/// Coverage of a set of shapes over a whole slot. Shapes are clipped to the cell itself, so
+/// neighbouring boxes meet without doubling their edges.
+priv fn draw_prims(prims: [ArtPrim], cells: u64, cell: Cell) -> Vec<u8> {
+    let pad = cell.pad()
+    let inner_w = cell.w * cells.to_u32()
+    let w = inner_w + pad * 2
+    let out = Vec.filled((w * (cell.h + pad * 2)).to_u64(), 0u8)
+    for y in 0..cell.h {
+        for x in 0..inner_w {
+            let c = coverage(prims, x.to_f32(), y.to_f32())
+            if c > 0.0 { out[((y + pad) * w + x + pad).to_u64()] = std.f32.round(c * 255.0).to_u8() }
+        }
+    }
+    out
+}
+
+priv fn overlap(at: f32, from: f32, length: f32) -> f32 {
+    std.f32.clamp(std.f32.min(at + 1.0, from + length) - std.f32.max(at, from), 0.0, 1.0)
+}
+
+priv fn coverage(prims: [ArtPrim], x: f32, y: f32) -> f32 {
+    let total: f32 = 0.0
+    for p in prims {
+        let c: f32 = match p {
+            .Rect { x: rx, y: ry, w, h, alpha } => overlap(x, snap(rx), snap_size(rx, w)) * overlap(y, snap(ry), snap_size(ry, h)) * alpha,
+            .Line { x0, y0, x1, y1, thickness } => stroke(segment(x + 0.5, y + 0.5, x0, y0, x1, y1), thickness),
+            .Quad { x0, y0, cx, cy, x1, y1, thickness } => stroke(curve(x + 0.5, y + 0.5, x0, y0, cx, cy, x1, y1), thickness),
+            .Tri { x0, y0, x1, y1, x2, y2 } => triangle(x, y, x0, y0, x1, y1, x2, y2),
+        }
+        total = std.f32.min(1.0, total + c)
+    }
+    total
+}
+
+/// Straight edges sit on whole pixels: a half-lit row looks like a thinner, dimmer line.
+priv fn snap(v: f32) -> f32 { std.f32.floor(v + 0.5) }
+priv fn snap_size(from: f32, length: f32) -> f32 {
+    if length <= 0.0 { return 0.0 }
+    std.f32.max(1.0, snap(from + length) - snap(from))
+}
+
+priv fn stroke(distance: f32, thickness: f32) -> f32 { std.f32.clamp(thickness * 0.5 - distance + 0.5, 0.0, 1.0) }
+
+priv fn segment(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32) -> f32 {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = dx * dx + dy * dy
+    let t = if len > 0.0 { std.f32.clamp(((px - x0) * dx + (py - y0) * dy) / len, 0.0, 1.0) } else { 0.0 }
+    let ex = px - x0 - t * dx
+    let ey = py - y0 - t * dy
+    std.f32.sqrt(ex * ex + ey * ey)
+}
+
+priv fn curve(px: f32, py: f32, x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32) -> f32 {
+    let best: f32 = 1e9
+    let fx = x0
+    let fy = y0
+    for i in 1..17 {
+        let t = i.to_f32() / 16.0
+        let u = 1.0 - t
+        let nx = u * u * x0 + 2.0 * u * t * cx + t * t * x1
+        let ny = u * u * y0 + 2.0 * u * t * cy + t * t * y1
+        best = std.f32.min(best, segment(px, py, fx, fy, nx, ny))
+        fx = nx
+        fy = ny
+    }
+    best
+}
+
+priv fn side(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    (px - bx) * (ay - by) - (ax - bx) * (py - by)
+}
+
+priv fn triangle(x: f32, y: f32, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32) -> f32 {
+    let hits: f32 = 0.0
+    for j in 0..4 {
+        for i in 0..4 {
+            let px = x + (i.to_f32() + 0.5) / 4.0
+            let py = y + (j.to_f32() + 0.5) / 4.0
+            let a = side(px, py, x0, y0, x1, y1)
+            let b = side(px, py, x1, y1, x2, y2)
+            let c = side(px, py, x2, y2, x0, y0)
+            if (a >= 0.0 && b >= 0.0 && c >= 0.0) || (a <= 0.0 && b <= 0.0 && c <= 0.0) { hits += 1.0 }
+        }
+    }
+    hits / 16.0
+}
+
+// Arabic joins across cells. Each cell is drawn alone, so a zero-width joiner on the joined
+// side asks the font for the connected form.
+
+@derive(Copy, Eq)
+priv enum Join { None, Right, Dual, Transparent }
+
+priv const JOINS_RIGHT: [(u32, u32); 25] = [
+    (0x0622, 0x0625), (0x0627, 0x0627), (0x0629, 0x0629), (0x062f, 0x0632), (0x0648, 0x0648),
+    (0x0671, 0x0673), (0x0675, 0x0677), (0x0688, 0x0699), (0x06c0, 0x06c0), (0x06c3, 0x06cb),
+    (0x06cd, 0x06cd), (0x06cf, 0x06cf), (0x06d2, 0x06d3), (0x06d5, 0x06d5), (0x06ee, 0x06ef),
+    (0x0710, 0x0710), (0x0715, 0x0719), (0x071e, 0x071e), (0x0728, 0x0728), (0x072a, 0x072a),
+    (0x072c, 0x072c), (0x072f, 0x072f), (0x074d, 0x074d), (0x0759, 0x075b), (0x0854, 0x0854),
+]
+
+priv const JOINS_BOTH: [(u32, u32); 24] = [
+    (0x0620, 0x0620), (0x0626, 0x0626), (0x0628, 0x0628), (0x062a, 0x062e), (0x0633, 0x0647),
+    (0x0649, 0x064a), (0x066e, 0x066f), (0x0678, 0x0687), (0x069a, 0x06bf), (0x06c1, 0x06c2),
+    (0x06cc, 0x06cc), (0x06ce, 0x06ce), (0x06d0, 0x06d1), (0x06fa, 0x06fc), (0x06ff, 0x06ff),
+    (0x0712, 0x0714), (0x071a, 0x071d), (0x071f, 0x0727), (0x0729, 0x0729), (0x072b, 0x072b),
+    (0x072d, 0x072e), (0x074e, 0x0758), (0x075c, 0x076a), (0x076d, 0x0770),
+]
+
+priv fn in_ranges(cp: u32, table: [(u32, u32)]) -> bool {
+    for (lo, hi) in table { if cp >= lo && cp <= hi { return true } }
+    false
+}
+
+priv fn joining(cp: u32) -> Join {
+    if cp < 0x0600 || (cp > 0x08ff && cp != 0x200d) { return .None }
+    if (cp >= 0x064b && cp <= 0x065f) || cp == 0x0670 || (cp >= 0x06d6 && cp <= 0x06ed && cp != 0x06dd && cp != 0x06de && cp != 0x06e5 && cp != 0x06e6 && cp != 0x06e9) {
+        return .Transparent
+    }
+    if in_ranges(cp, JOINS_RIGHT) { return .Right }
+    if in_ranges(cp, JOINS_BOTH) { .Dual } else { .None }
+}
+
+/// The cluster with joiners added for its logical neighbours; unchanged outside Arabic.
+pub fn joined(text: str, before: u32, first: u32, after: u32) -> str {
+    let me = joining(first)
+    if me != .Dual && me != .Right { return text.clone() }
+    let left = joining(before) == .Dual
+    let right = me == .Dual && (joining(after) == .Dual || joining(after) == .Right)
+    "${if left { "\u{200D}" } else { "" }}$text${if right { "\u{200D}" } else { "" }}"
+}
+
+pub fn Atlas.next_job(mut a: Atlas) -> Option<Job> {
+    if a.jobs.is_empty() { .None } else { .Some(a.jobs.pop() ?? .Shape { slot: Slot { x: 0, y: 0, w: 0, h: 0 }, coverage: [] }) }
+}

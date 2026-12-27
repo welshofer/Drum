@@ -1,0 +1,296 @@
+/// The pointer: selecting, links, prompt clicks, the scroll bar, and passing everything on to
+/// programs that asked for the mouse.
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub enum Press { Left, Middle, Right, Other(u8) }
+
+@derive(Copy, Eq, Show)
+pub enum Motion { Down, Up, Drag, Move }
+
+@derive(Copy, Eq, Show)
+pub struct Pointer {
+    pub motion: Motion
+    pub press: Press = .Left
+    pub clicks: u64 = 1
+    /// Points from the stage's top left, as seen through the glass.
+    pub at: Point
+    pub mods: u32 = 0
+    pub now: f64
+}
+
+@derive(Eq, Show)
+pub enum Outcome {
+    Nothing
+    Open(str)
+    /// Nobody wanted a right click: time for a menu.
+    Menu
+}
+
+@derive(Copy, Eq, Show)
+pub enum Holding { Nothing, Program, ScrollBar, Text, Link }
+
+pub struct Mouse {
+    pub holding: Holding = .Nothing
+    pub last: Point = Point { x: 0.0, y: 0.0 }
+    pub command: bool = false
+    /// Next step of a selection held past an edge.
+    pub autoscroll_at: Option<f64> = .None
+    /// A click on the prompt waits out the double-click interval before moving the cursor.
+    pub prompt_click: Option<(Spot, f64)> = .None
+    pub double_click: f64 = 0.5
+    priv selection_before: bool = false
+    priv moved: bool = false
+    priv told: Option<Spot> = .None
+    priv wheel: f32 = 0.0
+}
+
+pub const AUTOSCROLL: f64 = 0.05
+
+pub fn Pane.flat(p: Pane, at: Point, now: f64) -> Point {
+    p.crt.for_rendering(p.resizing, p.reduce_motion).source(at, p.stage, wrap_time(now))
+}
+
+/// Shift hands the mouse back to the terminal, as in every other one.
+priv fn Pane.program_wants(p: Pane, mods: u32) -> bool {
+    p.term.modes().mouse_tracking != .None && mods & MOD_SHIFT == 0
+}
+
+priv fn Press.button(b: Press) -> vt.MouseButton {
+    match b { .Left => .Left, .Middle => .Middle, .Right => .Right, .Other(n) => .Extra(n) }
+}
+
+/// Tell the program. `row` and pixels count from the window's corner, not the scrollback's.
+priv fn Pane.report(mut p: Pane, button: vt.MouseButton, action: vt.MouseAction, flat: Point, mods: u32) {
+    let s = screen(p.term)
+    let aim = p.aim(flat)
+    let px = std.f32.max(0.0, (flat.x - INSET_LEFT) * p.scale)
+    let py = std.f32.max(0.0, (flat.y - INSET_TOP) * p.scale)
+    let ev = vt.MouseEvent {
+        button, action, mods: vt.KeyMods { shift: mods & MOD_SHIFT != 0, alt: mods & MOD_OPTION != 0, ctrl: mods & MOD_CTRL != 0 }
+        col: aim.at.col, row: aim.at.row - s.viewport_abs_row(0)
+        px_x: std.f32.min(px, (s.cols.to_u32() * p.cell.w - 1).to_f32()).to_u32()
+        px_y: std.f32.min(py, (s.rows.to_u32() * p.cell.h - 1).to_f32()).to_u32()
+    }
+    p.outbox.push_bytes(p.term.encode_mouse(ev).view_of())
+}
+
+pub fn Pane.pointer(mut p: Pane, e: Pointer, home: str, cwd: str) -> Outcome needs { std.sys.Fs } {
+    let flat = p.flat(e.at, e.now)
+    p.mouse.last = e.at
+    p.mouse.command = e.mods & MOD_COMMAND != 0
+    match e.motion {
+        .Down => p.press_down(e, flat, home, cwd),
+        .Up => p.press_up(e, flat),
+        .Drag => { p.drag(e, flat); .Nothing },
+        .Move => {
+            p.look_for_link(home, cwd, e.now)
+            if p.term.modes().mouse_tracking == .Any && e.mods & MOD_SHIFT == 0 {
+                let at = p.aim(flat).at
+                if p.mouse.told != .Some(at) || p.term.modes().mouse_encoding == .SgrPixel { p.report(.None, .Move, flat, e.mods) }
+                p.mouse.told = .Some(at)
+            }
+            .Nothing
+        },
+    }
+}
+
+/// The link under a pointer held with Command, looked up again whenever either changes.
+pub fn Pane.look_for_link(mut p: Pane, home: str, cwd: str, now: f64) needs { std.sys.Fs } {
+    let found: Option<Link> = .None
+    if p.mouse.command && p.mouse.holding == .Nothing {
+        let flat = p.flat(p.mouse.last, now)
+        if p.rows_outside(flat) == 0 && flat.x >= INSET_LEFT && flat.x < p.stage.w - INSET_RIGHT {
+            found = p.finder.at(screen(p.term), p.aim(flat).at, home, cwd)
+        }
+    }
+    if p.hover != found {
+        p.hover = found
+        p.touch()
+    }
+}
+
+priv fn Pane.press_down(mut p: Pane, e: Pointer, flat: Point, home: str, cwd: str) -> Outcome needs { std.sys.Fs } {
+    p.mouse.prompt_click = .None
+    p.mouse.moved = false
+    p.mouse.selection_before = p.term.selection().is_some()
+    if e.press == .Left && p.on_scroll_bar(flat, e.now) {
+        p.mouse.holding = .ScrollBar
+        p.drag_scroll_bar(flat, e.now)
+        return .Nothing
+    }
+    if e.press == .Left && e.mods & MOD_COMMAND != 0 {
+        p.mouse.holding = .Nothing
+        p.look_for_link(home, cwd, e.now)
+        if p.hover.is_some() {
+            p.mouse.holding = .Link
+            return .Nothing
+        }
+    }
+    if p.program_wants(e.mods) {
+        p.mouse.holding = .Program
+        p.report(e.press.button(), .Press, flat, e.mods)
+        return .Nothing
+    }
+    if e.press != .Left { return if e.press == .Right { .Menu } else { .Nothing } }
+    p.mouse.holding = .Text
+    p.select_from(e, flat)
+    .Nothing
+}
+
+priv fn Pane.select_from(mut p: Pane, e: Pointer, flat: Point) {
+    let aim = p.aim(flat)
+    if e.clicks == 1 && e.mods & MOD_SHIFT != 0 && p.term.selection() is .Some(old) {
+        // Keep the far end and move the near one.
+        let (a, b) = old.ordered()
+        let first = Spot { row: a.abs_row, col: a.col }
+        let last = Spot { row: b.abs_row, col: b.col }
+        let back = aim.at.before(first)
+        p.selecting.press = .Some(if back { Aim { at: last, past: true } } else { Aim { at: first, past: false } })
+        p.selecting.seed = .None
+        p.select_to(aim)
+        return
+    }
+    p.selecting.press = .Some(aim)
+    p.selecting.seed = seed_for(screen(p.term), aim.at, e.clicks)
+    if p.selecting.seed is .Some(seed) {
+        p.term.set_selection(selection_of(seed.first, seed.last))
+    } else {
+        p.term.clear_selection()
+    }
+    p.touch()
+}
+
+priv fn Pane.select_to(mut p: Pane, aim: Aim) {
+    let s = screen(p.term)
+    let range: Option<(Spot, Spot)> = if p.selecting.seed is .Some(seed) {
+        .Some(extend(s, seed, aim.at))
+    } else if p.selecting.press is .Some(from) {
+        char_range(s, from, aim)
+    } else {
+        .None
+    }
+    match range {
+        .Some((a, b)) => p.term.set_selection(selection_of(a, b)),
+        .None => p.term.clear_selection(),
+    }
+    p.touch()
+}
+
+priv fn Pane.drag(mut p: Pane, e: Pointer, flat: Point) {
+    p.mouse.moved = true
+    match p.mouse.holding {
+        .Program => {
+            let mode = p.term.modes().mouse_tracking
+            if mode == .Button || mode == .Any {
+                let at = p.aim(flat).at
+                if p.mouse.told != .Some(at) || p.term.modes().mouse_encoding == .SgrPixel { p.report(e.press.button(), .Move, flat, e.mods) }
+                p.mouse.told = .Some(at)
+            }
+        },
+        .ScrollBar => p.drag_scroll_bar(flat, e.now),
+        .Text => {
+            p.select_to(p.aim(flat))
+            if p.rows_outside(flat) == 0 { p.mouse.autoscroll_at = .None } else if p.mouse.autoscroll_at.is_none() {
+                p.mouse.autoscroll_at = .Some(e.now + AUTOSCROLL)
+            }
+        },
+        .Link | .Nothing => {},
+    }
+}
+
+priv fn Pane.press_up(mut p: Pane, e: Pointer, flat: Point) -> Outcome {
+    let held = p.mouse.holding
+    p.mouse.holding = .Nothing
+    p.mouse.autoscroll_at = .None
+    p.mouse.told = .None
+    match held {
+        .Program => {
+            if p.term.modes().mouse_tracking != .X10 { p.report(e.press.button(), .Release, flat, e.mods) }
+            .Nothing
+        },
+        .Link => {
+            if !p.mouse.moved && p.hover is .Some(link) && link.covers(p.aim(flat).at) { return .Open(link.target.clone()) }
+            .Nothing
+        },
+        .Text => {
+            let plain = e.mods & (MOD_SHIFT | MOD_CTRL | MOD_OPTION | MOD_COMMAND) == 0
+            if plain && e.clicks == 1 && !p.mouse.moved && !p.mouse.selection_before && p.prompt.armed && p.prompt.mode != .None {
+                p.mouse.prompt_click = .Some((p.aim(flat).at, e.now + p.mouse.double_click))
+            }
+            .Nothing
+        },
+        .ScrollBar | .Nothing => .Nothing,
+    }
+}
+
+/// Things the mouse left running: scrolling past an edge, and a prompt click coming due.
+pub fn Pane.mouse_tick(mut p: Pane, now: f64) {
+    if p.mouse.autoscroll_at is .Some(at) && now >= at {
+        let flat = p.flat(p.mouse.last, now)
+        let past = p.rows_outside(flat)
+        if past == 0 { p.mouse.autoscroll_at = .None } else {
+            let far = (if past < 0 { 0 - past } else { past }).to_u64()
+            let step = edge_speed(far, p.term.rows()).to_i64()
+            p.scroll(if past < 0 { step } else { 0 - step }, now)
+            p.select_to(p.aim(flat))
+            p.mouse.autoscroll_at = .Some(now + AUTOSCROLL)
+        }
+    }
+    if p.mouse.prompt_click is .Some((spot, due)) && now >= due {
+        p.mouse.prompt_click = .None
+        if p.prompt.click(p.term, spot) is .Some(bytes) { p.outbox.push_bytes(bytes.view_of()) }
+    }
+}
+
+/// Wheel or trackpad movement, in points when `precise`, otherwise in lines.
+pub fn Pane.wheel(mut p: Pane, by: f32, precise: bool, at: Point, mods: u32, now: f64) {
+    if by == 0.0 || !std.f32.is_finite(by) { return }
+    let wants = p.program_wants(mods)
+    if !wants && p.term.is_alt_screen() && !p.term.modes().alt_scroll {
+        p.mouse.wheel = 0.0
+        return
+    }
+    let lines: i64 = 0
+    if precise {
+        let row = p.cell.h.to_f32() / p.scale
+        p.mouse.wheel += by
+        lines = (p.mouse.wheel / row).to_i64()
+        p.mouse.wheel -= lines.to_f32() * row
+    } else {
+        p.mouse.wheel = 0.0
+        lines = std.f32.round(by).to_i64()
+        if lines == 0 { lines = if by > 0.0 { 1 } else { -1 } }
+    }
+    if lines == 0 { return }
+    let up = lines > 0
+    let n = std.num.min((if up { lines } else { 0 - lines }).to_u64(), 200)
+    if wants {
+        let flat = p.flat(at, now)
+        for _ in 0..n { p.report(if up { .WheelUp } else { .WheelDown }, .Press, flat, mods) }
+    } else if p.term.is_alt_screen() {
+        let key = p.term.encode_key(vt.KeyEvent { key: if up { .Up } else { .Down } }, .Both)
+        for _ in 0..n { p.outbox.push_bytes(key.view_of()) }
+    } else {
+        p.scroll(lines, now)
+    }
+}
+
+pub fn Pane.select_all(mut p: Pane) {
+    let s = screen(p.term)
+    let last = s.pages.total_rows
+    while last > 1 && row_end(s, last - 1) == 0 { last -= 1 }
+    p.term.set_selection(selection_of(Spot { row: 0, col: 0 }, Spot { row: last - 1, col: s.cols - 1 }))
+    p.touch()
+}
+
+/// Where a point of the flat picture shows on the curved glass; the inverse of `flat`, found by
+/// walking back along the bend.
+pub fn Pane.shown_at(p: Pane, want: Point, now: f64) -> Point {
+    let at = want
+    for _ in 0..6 {
+        let got = p.flat(at, now)
+        at = Point { x: at.x + want.x - got.x, y: at.y + want.y - got.y }
+    }
+    at
+}

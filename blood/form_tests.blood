@@ -1,0 +1,142 @@
+namespace drum
+
+priv fn plain_app() -> App { App.new(move Place { home: "/", shell: "/bin/sh" }, Saved.none()) }
+
+priv fn last_save(a: App, key: str) -> str {
+    let last = ""
+    for e in a.effects { if e.contains("\"do\":\"save\"") && e.contains("\"key\":\"$key\"") { last = e.clone() } }
+    last
+}
+
+/// Every control of a tab by id.
+priv fn ids(a: App, tab: str) -> str {
+    let v = std.json.Value.parse_bytes(std.bytes.of_str(a.form(tab))) catch { std.json.Bad { .. } => return "bad json" }
+    let out = ""
+    for i in 0..v.len() {
+        let .Some(section) = v.at_view(i) else { break }
+        let .Some(rows) = section.get_view("rows") else { break }
+        for j in 0..rows.len() {
+            let .Some(row) = rows.at_view(j) else { break }
+            if row.get_view("id") is .Some(id) { out.push("${id.as_str() ?? ""} ") }
+            if row.get_view("buttons") is .Some(all) {
+                for k in 0..all.len() { if all.at_view(k) is .Some(b) && b.get_view("id") is .Some(id) { out.push("${id.as_str() ?? ""} ") } }
+            }
+        }
+    }
+    out.trim()
+}
+
+test "every setting the Swift app has is on its tab" {
+    provide { pty.PtySys, std.os.Libc } {
+        let a = plain_app()
+        assert ids(a, "appearance") == "colour_mode preset colour bloom_radius bloom_strength crt animated brightness barrel_x barrel_y wobble scanlines grille vignette bezel reset_tube face size"
+        assert ids(a, "profiles") == "profile apply_profile remove_profile profile_name save_profile import_profile export_profile"
+        assert ids(a, "sound") == "sound.boot sound.bell sound.keyClick sound.flyback flyback sound.hum mains"
+        assert ids(a, "terminal") == "clipboard"
+        App.finish(move a)
+    }
+}
+
+test "numbers read the way the sliders showed them" {
+    assert places(1.45, 2) == "1.45" && places(0.0015, 4) == "0.0015" && places(20.0, 0) == "20" && places(0.02, 3) == "0.020" && places(2.0, 1) == "2.0"
+}
+
+test "presets, custom colour and the tube reset keep what is the user's" {
+    provide { pty.PtySys, std.os.Libc } {
+        let a = plain_app()
+        a.change("preset", "green", 0.0)
+        assert a.look.crt.phosphor == P1_GREEN && last_save(a, "preset").contains("green") && a.pane.crt == a.look.crt
+        a.change("bloom_strength", "1.5", 0.0)
+        a.change("colour", "0.2,0.4,2", 0.0)
+        assert a.look.preset == .Custom && a.look.crt.phosphor.bloom_strength == 1.5 && a.look.crt.phosphor.blue == 1.0
+        a.change("vignette", "9", 0.0)
+        assert a.look.crt.vignette == 1.5
+        a.change("vignette", "nan", 0.0)
+        a.change("nonsense", "1", 0.0)
+        assert a.look.crt.vignette == 1.5
+        a.change("crt", "false", 0.0)
+        assert !a.look.crt.enabled && a.form("appearance").contains("Bloom and tube effects resume when CRT is on.")
+        a.change("reset_tube", "", 0.0)
+        assert a.look.crt.enabled && a.look.crt.vignette == 0.25 && a.look.crt.phosphor.bloom_strength == 1.5
+        App.finish(move a)
+    }
+}
+
+test "fonts bring their own size and zoom stops at its limits" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = plain_app()
+        a.change("face", "system", 0.0)
+        assert a.look.size == 14.0
+        a.command("zoom_in", 0.0)
+        assert a.look.size == 15.0 && last_save(a, "fontSize").contains("15")
+        a.change("size", "48", 0.0)
+        assert !a.can("zoom_in") && a.can("zoom_out")
+        a.command("zoom_in", 0.0)
+        assert a.look.size == 48.0
+        a.change("size", "8.4", 0.0)
+        a.command("zoom_out", 0.0)
+        assert a.look.size == 8.0 && !a.can("zoom_out")
+        a.command("zoom_reset", 0.0)
+        assert a.look.size == 14.0
+        App.finish(move a)
+    }
+}
+
+test "profiles: save, apply, export, import, remove" {
+    provide { pty.PtySys, std.os.Libc } {
+        let a = plain_app()
+        a.change("bezel", "10", 0.0)
+        a.change("profile_name", "  Desk  ", 0.0)
+        assert a.save_current("A") == "" && a.profile_name == "" && a.picked == "A" && a.profiles[0].name == "Desk"
+        a.change("profile", "factory.daily", 0.0)
+        assert a.look.crt.bezel == 10.0
+        a.change("apply_profile", "", 0.0)
+        assert a.look.crt.bezel == 18.0 && a.look.face == .System
+        a.change("remove_profile", "", 0.0)
+        assert a.profiles.len() == 1 && a.picked == "factory.amber"
+        a.change("profile", "A", 0.0)
+        let file = a.export_profile()
+        let look = a.look
+        assert a.import_profile(std.bytes.of_str(file), "B") == "" && a.picked == "B" && a.look == look
+        assert a.profiles[1].look.crt.bezel == 10.0
+        assert a.import_profile(std.bytes.of_str("{}"), "C") == ProfileError.UnsupportedVersion.message() || a.profiles.len() == 2
+        a.change("remove_profile", "", 0.0)
+        assert a.profiles.len() == 1 && last_save(a, "profiles.v1").contains("Desk")
+        a.change("profile_name", "\u{07}", 0.0)
+        assert a.save_current("D") == ProfileError.InvalidName.message()
+        while a.profiles.len() < 64 {
+            a.change("profile_name", "x", 0.0)
+            assert a.save_current("n${a.profiles.len()}") == ""
+        }
+        a.change("profile_name", "x", 0.0)
+        assert a.save_current("over") == ProfileError.TooMany.message()
+        App.finish(move a)
+    }
+}
+
+test "sound settings save, preview and stop" {
+    provide { pty.PtySys, std.os.Libc } {
+        let a = plain_app()
+        a.activate(true)
+        a.change("sound.bell.on", "true", 0.0)
+        a.change("sound.bell.volume", "0.5", 0.0)
+        a.change("mains", "50", 0.0)
+        a.change("mains", "55", 0.0)
+        assert a.audio.settings.option(.Bell) == SoundOption { enabled: true, volume: 0.5 } && a.audio.settings.mains == 50
+        assert last_save(a, "sound.v1").contains("50")
+        a.change("sound.hum.preview", "", 1.0)
+        assert a.audio.previewing == .Some(.Hum) && a.form("sound").contains("Stop preview of")
+        a.change("sound.hum.preview", "", 1.1)
+        assert a.audio.previewing.is_none()
+        App.finish(move a)
+    }
+}
+
+test "the clipboard switch is saved where the Swift app keeps it" {
+    provide { pty.PtySys, std.os.Libc } {
+        let a = plain_app()
+        a.change("clipboard", "true", 0.0)
+        assert a.clipboard_writes && a.effects[a.effects.len() - 1].contains("drum.terminal.allowClipboardWrites")
+        App.finish(move a)
+    }
+}

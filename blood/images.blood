@@ -1,0 +1,161 @@
+/// iTerm2 inline images (`imgcat`). The emulator already stores and scrolls images for the
+/// kitty protocol, so these are handed to it in that form.
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub enum Extent { Auto, Cells(u64), Pixels(u64), Percent(u64) }
+
+pub fn Extent.parse(v: str) -> Extent {
+    if v.ends_with("%") {
+        let n = count_of(v[0..v.len() - 1])
+        return if n > 0 && n <= 100 { .Percent(n) } else { .Auto }
+    }
+    if v.ends_with("px") {
+        let n = count_of(v[0..v.len() - 2])
+        return if n > 0 && n < 4096 { .Pixels(n) } else { .Auto }
+    }
+    let n = count_of(v)
+    if n > 0 && n < 200 { .Cells(n) } else { .Auto }
+}
+
+priv fn count_of(s: str) -> u64 {
+    if s.is_empty() || s.len() > 9 || !all_digits(s) { return 0 }
+    let n: u64 = 0
+    for i in 0..s.len() { n = n * 10 + (s.byte(i) - '0').to_u64() }
+    n
+}
+
+pub struct InlineImage {
+    pub bytes: Vec<u8>
+    pub width: u64
+    pub height: u64
+    pub across: Extent
+    pub down: Extent
+    pub keep_shape: bool
+}
+
+priv fn be(b: [u8], at: u64, n: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..n { v = v * 256 + b[at + i].to_u64() }
+    v
+}
+
+/// Pixel size from the header of a PNG, GIF, BMP or JPEG; anything else is left to the host.
+pub fn image_size(b: [u8]) -> Option<(u64, u64)> {
+    if b.len() < 26 { return .None }
+    if std.bytes.eq(b[1..4], "PNG") { return .Some((be(b, 16, 4), be(b, 20, 4))) }
+    if std.bytes.eq(b[0..3], "GIF") { return .Some((b[6].to_u64() + b[7].to_u64() * 256, b[8].to_u64() + b[9].to_u64() * 256)) }
+    if b[0] == 'B' && b[1] == 'M' {
+        return .Some((b[18].to_u64() + b[19].to_u64() * 256 + b[20].to_u64() * 65_536, b[22].to_u64() + b[23].to_u64() * 256 + b[24].to_u64() * 65_536))
+    }
+    if b[0] != 0xff || b[1] != 0xd8 { return .None }
+    let at: u64 = 2
+    while at + 9 < b.len() {
+        if b[at] != 0xff { at += 1; continue }
+        let m = b[at + 1]
+        if m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc { return .Some((be(b, at + 7, 2), be(b, at + 5, 2))) }
+        at += if m == 0xff || (m >= 0xd0 && m <= 0xd9) || m == 1 { if m == 0xff { 1 } else { 2 } } else { 2 + be(b, at + 2, 2) }
+    }
+    .None
+}
+
+/// `File=inline=1;width=...:base64`. Only inline images; a download request is ignored.
+pub fn InlineImage.parse(body: [u8]) -> Option<InlineImage> {
+    if body.len() < 6 || !std.bytes.eq(body[0..5], "File=") { return .None }
+    let .Some(colon) = std.bytes.find_byte_opt(body, ':') else { return .None }
+    let args = std.bytes.to_str(body[5..colon]) catch { std.Malformed { .. } => return .None }
+    let inline = false
+    let across: Extent = .Auto
+    let down: Extent = .Auto
+    let keep_shape = true
+    for pair in args.split(";") {
+        let .Some(eq) = find_first(pair, "=") else { continue }
+        let value = pair[eq + 1..pair.len()].clone()
+        match pair[0..eq].clone() {
+            "inline" => { inline = value == "1" },
+            "width" => { across = Extent.parse(value) },
+            "height" => { down = Extent.parse(value) },
+            "preserveAspectRatio" => { keep_shape = value != "0" },
+            _ => {},
+        }
+    }
+    if !inline { return .None }
+    let bytes = std.enc.base64_decode_vec(body[colon + 1..body.len()], .Standard) catch { std.Malformed { .. } => return .None }
+    let .Some((width, height)) = image_size(bytes) else { return .None }
+    if width == 0 || height == 0 || width > 10_000 || height > 10_000 { return .None }
+    .Some(InlineImage { bytes, width, height, across, down, keep_shape })
+}
+
+priv fn Extent.pixels(e: Extent, room: u64, cell: u64) -> Option<u64> {
+    match e { .Auto => .None, .Cells(n) => .Some(n * cell), .Pixels(n) => .Some(n), .Percent(n) => .Some(room * n / 100) }
+}
+
+/// The size in cells to show it at: as asked, in proportion, and never wider than the screen.
+pub fn InlineImage.cells(m: InlineImage, cell: Cell, cols: u64, rows: u64) -> (u64, u64) {
+    let cw = cell.w.to_u64()
+    let ch = cell.h.to_u64()
+    let w = m.across.pixels(cols * cw, cw)
+    let h = m.down.pixels(rows * ch, ch)
+    let (pw, ph): (u64, u64) = match (w, h) {
+        (.Some(a), .Some(b)) => if m.keep_shape && a * m.height > b * m.width { (b * m.width / m.height, b) }
+            else if m.keep_shape { (a, a * m.height / m.width) } else { (a, b) },
+        (.Some(a), .None) => (a, a * m.height / m.width),
+        (.None, .Some(b)) => (b * m.width / m.height, b),
+        (.None, .None) => (m.width, m.height),
+    }
+    if pw > cols * cw {
+        ph = ph * cols * cw / pw
+        pw = cols * cw
+    }
+    (std.num.max(1, (pw + cw - 1) / cw), std.num.max(1, (ph + ch - 1) / ch))
+}
+
+/// Marks our own wrapper, so the original file can be found inside it again.
+priv const WRAPPED: str = "drUm"
+
+/// A PNG as it is; anything else behind a PNG header with its size, which is all the emulator
+/// reads. The host is given the original bytes back by `unwrapped`.
+priv fn InlineImage.png(m: InlineImage) -> Vec<u8> {
+    if std.bytes.eq(m.bytes[1..4], "PNG") { return m.bytes.clone() }
+    let b = std.bytes.Bytes.new()
+    b.push_bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    b.push_u32_be(13)
+    b.push_str("IHDR")
+    b.push_u32_be(m.width.to_u32())
+    b.push_u32_be(m.height.to_u32())
+    b.push_bytes([8, 6, 0, 0, 0, 0, 0, 0, 0])
+    b.push_u32_be(m.bytes.len().to_u32())
+    b.push_str(WRAPPED)
+    b.push_bytes(m.bytes)
+    b.into_vec()
+}
+
+pub fn unwrapped(png: [u8]) -> [u8] {
+    if png.len() > 41 && std.bytes.eq(png[37..41], WRAPPED) { png[41..png.len()] } else { png }
+}
+
+/// The kitty graphics command that places it at the cursor, in 4 KB pieces.
+pub fn InlineImage.command(m: InlineImage, cell: Cell, cols: u64, rows: u64) -> std.bytes.Bytes {
+    let (c, r) = m.cells(cell, cols, rows)
+    let data = std.enc.base64_str(m.png(), .Standard)
+    let out = std.bytes.Bytes.with_capacity(data.len() + data.len() / 256 + 64)
+    let at: u64 = 0
+    while at < data.len() {
+        let end = std.num.min(at + 4096, data.len())
+        let more: u64 = if end < data.len() { 1 } else { 0 }
+        out.push_str(if at == 0 { "\u{1B}_Ga=T,f=100,q=2,c=$c,r=$r,m=$more;" } else { "\u{1B}_Gm=$more;" })
+        out.push_str(data[at..end])
+        out.push_str("\u{1B}\\")
+        at = end
+    }
+    out
+}
+
+/// A stored image's bytes and their format: 24 or 32 for raw pixels, 100 for a file.
+pub fn image_bytes(d: vt.KittyImageData) -> (Vec<u8>, u64) {
+    match d {
+        .Rgb(b) => (b.view_of().to_vec(), 24),
+        .Rgba(b) => (b.view_of().to_vec(), 32),
+        .Png { bytes, .. } => (unwrapped(bytes.view_of()).to_vec(), 100),
+    }
+}

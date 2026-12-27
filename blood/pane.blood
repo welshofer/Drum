@@ -1,0 +1,300 @@
+/// The terminal itself: output in, input out, and everything the picture needs to know about
+/// what is on the screen. The shell process belongs to app.blood.
+namespace drum
+
+pub const SCROLLBACK: u64 = 10_000
+/// New text stays bright this long.
+pub const FLASH: f64 = 0.08
+pub const CARET_BLINK: f64 = 0.25
+pub const TEXT_BLINK: f64 = 0.5
+/// How long the scroll bar stays after the last movement, and its fade.
+pub const SCROLL_SHOWN: f64 = 1.5
+pub const SCROLL_FADE: f64 = 0.3
+/// A program that stops reporting progress without clearing it is forgotten.
+pub const PROGRESS_SHOWN: f64 = 15.0
+
+@derive(Eq, Show)
+pub enum Notice {
+    Bell
+    Title(str)
+    Directory(str)
+    Clipboard(Vec<u8>)
+    Notify { title: str, body: str }
+    Pointer(str)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Progress { pub state: vt.ProgressState, pub amount: Option<u8>, pub since: f64 }
+
+pub struct Pane {
+    pub term: vt.Terminal
+    pub atlas: Atlas
+    pub crt: Crt
+    /// Device pixels per point.
+    pub scale: f32 = 2.0
+    pub stage: Size = Size { w: 1280.0, h: 400.0 }
+    pub cell: Cell = Cell {}
+    pub find: Find
+    pub finder: LinkFinder
+    pub prompt: Prompt
+    pub selecting: Selecting
+    pub mouse: Mouse
+    pub hover: Option<Link> = .None
+    pub focused: bool = false
+    /// Text an input method is still composing, and the caret inside it, in characters.
+    pub marked: str = ""
+    pub marked_caret: u64 = 0
+    pub progress: Option<Progress> = .None
+    pub scrolled_at: f64 = -10.0
+    pub resizing: bool = false
+    pub reduce_motion: bool = false
+    /// What the shell is owed: keys, pastes and answers to its questions.
+    pub outbox: std.bytes.Bytes
+    pub notices: Vec<Notice> = []
+    /// Arrival time of each row's newest change; the past means none.
+    pub flashes: Vec<f64> = []
+    /// Bumped whenever the picture would differ.
+    pub revision: u64 = 1
+    pub caret_since: f64 = 0.0
+    priv tap: Tap
+    priv seen: Vec<vt.RowKey> = []
+}
+
+pub fn Pane.new(crt: Crt) -> Pane {
+    let term = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(24, 80), scrollback: .Lines(SCROLLBACK) })
+    apply_theme(mut term.palette, crt)
+    let p = Pane {
+        term, atlas: Atlas.new(), crt, find: Find {}, finder: LinkFinder.new(), prompt: Prompt {}, selecting: Selecting {}, mouse: Mouse {}
+        outbox: std.bytes.Bytes.new(), tap: Tap.new()
+    }
+    // A blinking block is the tube's own cursor; programs may ask for another.
+    p.term.feed_str("\u{1B}[1 q")
+    p
+}
+
+pub fn Pane.touch(mut p: Pane) { p.revision += 1 }
+
+pub fn Pane.set_crt(mut p: Pane, crt: Crt) {
+    if p.crt == crt { return }
+    p.crt = crt
+    apply_theme(mut p.term.palette, crt)
+    if !crt.enabled { p.clear_flashes() }
+    p.touch()
+}
+
+priv fn Pane.clear_flashes(mut p: Pane) { for i in 0..p.flashes.len() { p.flashes[i] = -10.0 } }
+
+/// Rows and columns for a stage this size, never fewer than fits a word.
+pub fn grid_for(stage: Size, scale: f32, cell: Cell) -> (u64, u64) {
+    let w = std.f32.max(0.0, stage.w - INSET_LEFT - INSET_RIGHT) * scale
+    let h = std.f32.max(0.0, stage.h - INSET_TOP - INSET_BOTTOM) * scale
+    let cols = (w / cell.w.to_f32()).to_u64()
+    let rows = (h / cell.h.to_f32()).to_u64()
+    (std.num.clamp(rows, 1, 1000), std.num.clamp(cols, 2, 2000))
+}
+
+/// New window size, display scale or font. True when the shell must hear about it.
+pub fn Pane.arrange(mut p: Pane, stage: Size, scale: f32, cell: Cell) -> bool {
+    if p.stage == stage && p.scale == scale && p.cell == cell { return false }
+    if p.cell != cell {
+        p.atlas.reset(cell)
+        p.term.clear_selection()
+    }
+    p.stage = stage
+    p.scale = scale
+    p.cell = cell
+    let (rows, cols) = grid_for(stage, scale, cell)
+    let before = p.term.size()
+    let pixels = vt.PixelSize.new(cols.to_u32() * cell.w, rows.to_u32() * cell.h)
+    let same = before == vt.GridSize.new(rows, cols) && p.term.pixel_size() == .Some(pixels)
+    if !same {
+        p.term.resize_with_pixels(vt.GridSize.new(rows, cols), .Some(pixels))
+        p.collect()
+    }
+    p.seen.clear()
+    p.clear_flashes()
+    p.hover = .None
+    p.touch()
+    !same
+}
+
+/// Shell output. Anything it asks of the outside world lands in `notices` and `outbox`.
+pub fn Pane.feed(mut p: Pane, data: [u8], now: f64) {
+    let at: u64 = 0
+    while true {
+        match p.tap.next(data, mut at) {
+            .Pass { start, end } => p.term.feed(data[start..end]),
+            .Held => {
+                p.term.feed(p.tap.held.view_of())
+                p.tap.held.clear()
+            },
+            .Osc(52) => p.notices.push(.Clipboard(p.tap.body.view_of().to_vec())),
+            .Osc(133) => {
+                p.term.feed(p.tap.held.view_of())
+                p.tap.held.clear()
+                p.prompt.mark(p.tap.body.view_of())
+            },
+            .Osc(_) => p.show_image(),
+            .Done => break,
+        }
+    }
+    p.collect_at(now)
+    p.touch()
+}
+
+priv fn Pane.show_image(mut p: Pane) {
+    if InlineImage.parse(p.tap.body.view_of()) is .Some(m) {
+        let command = m.command(p.cell, p.term.cols(), p.term.rows())
+        p.term.feed(command.view_of())
+    }
+    p.tap.body = std.bytes.Bytes.new()
+}
+
+/// Text Drum itself prints on the tube.
+pub fn Pane.say(mut p: Pane, text: str) {
+    p.term.feed_str(text)
+    p.touch()
+}
+
+priv fn Pane.collect(mut p: Pane) { p.collect_at(-100.0) }
+
+priv fn Pane.collect_at(mut p: Pane, now: f64) {
+    let events: Vec<vt.Event> = []
+    p.term.drain_events(mut events)
+    for e in events {
+        match e {
+            .Bell => p.notices.push(.Bell),
+            .Title(t) => p.notices.push(.Title(t.clone())),
+            .Cwd(d) => p.notices.push(.Directory(d.clone())),
+            .Reply(b) => p.outbox.push_bytes(b.view_of()),
+            .OscExt(.Notification { title, body }) => p.notices.push(.Notify { title: title.clone(), body: body.clone() }),
+            .OscExt(.PointerShape(shape)) => p.notices.push(.Pointer(shape.clone() ?? "")),
+            .OscExt(.Progress { state, progress }) => {
+                p.progress = if state is .Hidden { .None } else { .Some(Progress { state, amount: progress, since: now }) }
+            },
+            _ => {},
+        }
+    }
+}
+
+pub fn Pane.scroll(mut p: Pane, by: i64, now: f64) {
+    let before = p.term.viewport_offset()
+    p.term.scroll(.Delta(by))
+    if p.term.viewport_offset() != before {
+        p.scrolled_at = now
+        p.hover = .None
+        p.touch()
+    }
+}
+
+/// Typing brings the prompt back into view.
+pub fn Pane.to_bottom(mut p: Pane) {
+    if p.term.viewport_offset() > 0 {
+        p.term.scroll(.Bottom)
+        p.touch()
+    }
+}
+
+/// Send what the user typed. It ends a selection and returns to the live screen.
+pub fn Pane.send(mut p: Pane, bytes: [u8]) {
+    if bytes.len() == 0 { return }
+    p.outbox.push_bytes(bytes)
+    p.term.clear_selection()
+    p.to_bottom()
+    if bytes.len() == 1 && bytes[0] == '\r' { p.prompt.armed = false }
+    p.touch()
+}
+
+pub fn Pane.paste(mut p: Pane, text: str) {
+    p.send(p.term.encode_paste(text).view_of())
+}
+
+pub fn Pane.key_context(p: Pane, meta: bool) -> KeyContext {
+    KeyContext { modes: p.term.modes(), kitty: p.term.kitty_flags(), meta, composing: !p.marked.is_empty() }
+}
+
+pub fn Pane.focus(mut p: Pane, on: bool, now: f64) {
+    if p.focused == on { return }
+    p.focused = on
+    p.caret_since = now
+    p.outbox.push_bytes(p.term.encode_focus(on).view_of())
+    p.touch()
+}
+
+/// Remember which rows just changed, so they can glow. A screenful of change isn't news about
+/// any one row, and scrolled-back text isn't new.
+pub fn Pane.note_changes(mut p: Pane, now: f64) {
+    let rows = p.term.rows()
+    while p.flashes.len() < rows { p.flashes.push(-10.0) }
+    let keys: Vec<vt.RowKey> = []
+    for r in 0..rows { keys.push(p.term.row_key(r)) }
+    let settled = p.seen.len() == rows && p.term.viewport_offset() == 0 && p.crt.enabled && !p.resizing
+    if settled {
+        let changed: u64 = 0
+        for r in 0..rows { if keys[r] != p.seen[r] { changed += 1 } }
+        if changed * 10 < rows * 6 {
+            for r in 0..rows { if keys[r] != p.seen[r] { p.flashes[r] = now } }
+        }
+    }
+    p.seen = keys
+}
+
+pub fn Pane.flashing(p: Pane, now: f64) -> bool { p.flashes.any({ t => now - t < FLASH }) }
+
+/// How bright each row's flash still is, 0 to 0.45.
+pub fn Pane.glow(p: Pane, row: u64, now: f64) -> f32 {
+    if row >= p.flashes.len() || p.resizing { return 0.0 }
+    let age = now - p.flashes[row]
+    if age < 0.0 || age >= FLASH { 0.0 } else { (0.45 * (1.0 - age / FLASH)).to_f32() }
+}
+
+pub fn Pane.expire(mut p: Pane, now: f64) {
+    if p.progress is .Some(x) && x.since > -50.0 && now - x.since > PROGRESS_SHOWN {
+        p.progress = .None
+        p.touch()
+    }
+}
+
+/// A point on the flat picture, in points from the stage's top left, as a cell. Rows scrolled
+/// into view count from the top of the scrollback.
+pub fn Pane.aim(p: Pane, at: Point) -> Aim {
+    let s = screen(p.term)
+    let x = (at.x - INSET_LEFT) * p.scale / p.cell.w.to_f32()
+    let y = (at.y - INSET_TOP) * p.scale / p.cell.h.to_f32()
+    let row = std.f32.clamp(std.f32.floor(y), 0.0, (s.rows - 1).to_f32()).to_u64()
+    let abs = s.viewport_abs_row(row)
+    let wide: f32 = if s.row_meta(abs).is_double_width() { 2.0 } else { 1.0 }
+    let col = std.f32.clamp(x / wide, 0.0, s.cols.to_f32() - 0.001)
+    let shown = col.to_u64()
+    let past = col - shown.to_f32() >= 0.5
+    let order = visual_order(s, abs)
+    let logical = if shown < order.len() { order[shown] } else { shown }
+    Aim { at: Spot { row: abs, col: logical }, past }
+}
+
+/// Rows above (negative) or below the text the pointer is; 0 inside it.
+pub fn Pane.rows_outside(p: Pane, at: Point) -> i64 {
+    let y = std.f32.floor((at.y - INSET_TOP) * p.scale / p.cell.h.to_f32()).to_i64()
+    let rows = p.term.rows().to_i64()
+    if y < 0 { y } else if y >= rows { y - rows + 1 } else { 0 }
+}
+
+/// Logical column shown at each visual column. Empty when nothing on the row reads right to left.
+pub fn visual_order(s: vt.Screen, row: u64) -> Vec<u64> {
+    let rtl = false
+    let cps: Vec<u32> = []
+    let widths: Vec<u8> = []
+    for col in 0..s.cols {
+        let c = cell_at(s, row, col)
+        let cp = scalar_of(s, row, c)
+        if cp >= 0x590 && (cp <= 0x8ff || (cp >= 0xfb1d && cp <= 0xfefc) || (cp >= 0x10800 && cp <= 0x10fff) || (cp >= 0x1e800 && cp <= 0x1efff)) { rtl = true }
+        cps.push(if cp == 0 { 32 } else { cp })
+        widths.push(c.width_bits().to_u8())
+    }
+    let order: Vec<u64> = []
+    if !rtl { return order }
+    let levels: Vec<u8> = []
+    let runs: Vec<ui.tokens.BidiRun> = []
+    let _ = vt.bidi_reorder_line(cps, widths, .Auto, mut levels, mut runs, mut order)
+    order
+}
