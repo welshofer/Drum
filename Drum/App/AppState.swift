@@ -69,10 +69,7 @@ final class AppState {
         self.audio = audio
         let store = SettingsStore(defaults: defaults)
         self.store = store
-        var seen = Set<String>()
-        userProfiles = (store.load([AppearanceProfile].self, for: .profiles) ?? [])
-            .filter { UUID(uuidString: $0.id) != nil && (try? ProfileValidation.name($0.name)) != nil && seen.insert($0.id).inserted }
-            .prefix(AppearanceProfile.maximumCount).map { $0 }
+        userProfiles = store.loadProfiles()
         sound = store.load(SoundSettings.self, for: .sound) ?? SoundSettings()
         let appearance = store.loadAppearance()
         crt = appearance.crt
@@ -223,6 +220,26 @@ struct SettingsStore {
 
     private struct SavedPhosphor: Decodable {
         let phosphor: Phosphor
+    }
+
+    /// Saved profiles are read one by one, so a record this build cannot read
+    /// (damaged, or written by a newer one) never hides the rest. The next save
+    /// rewrites the whole list, so its original bytes are kept aside first.
+    func loadProfiles() -> [AppearanceProfile] {
+        let key = "drum." + Key.profiles.rawValue
+        guard let data = defaults.data(forKey: key) else { return [] }
+        let records = try? JSONDecoder().decode([SavedProfile].self, from: data)
+        var seen = Set<String>()
+        let profiles = (records ?? []).compactMap(\.profile)
+            .filter { UUID(uuidString: $0.id) != nil && (try? ProfileValidation.name($0.name)) != nil && seen.insert($0.id).inserted }
+            .prefix(AppearanceProfile.maximumCount)
+        if profiles.count != records?.count { defaults.set(data, forKey: key + ".recovery") }
+        return Array(profiles)
+    }
+
+    private struct SavedProfile: Decodable {
+        let profile: AppearanceProfile?
+        init(from decoder: Decoder) { profile = try? AppearanceProfile(from: decoder) }
     }
 
     func save<T: Encodable>(_ value: T, for key: Key) {

@@ -114,6 +114,42 @@ struct AppearanceProfileTests {
         #expect(throws: ProfileError.self) { try state.saveAppearance(named: String(repeating: "a", count: 65)) }
     }
 
+    @Test func unreadableSavedProfileKeepsTheOthersThroughTheNextSave() throws {
+        let suite = "drum.profiles.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let key = "drum.profiles.v1"
+        let original = AppState(defaults: defaults)
+        defer { original.terminal.shutdown() }
+        for name in ["First", "From a newer build", "Last"] { try original.saveAppearance(named: name) }
+        var records = try JSONSerialization.jsonObject(with: #require(defaults.data(forKey: key))) as! [[String: Any]]
+        var appearance = records[1]["appearance"] as! [String: Any]
+        var crt = appearance["crt"] as! [String: Any]
+        crt["colourMode"] = "futureMode"
+        appearance["crt"] = crt
+        records[1]["appearance"] = appearance
+        let stored = try JSONSerialization.data(withJSONObject: records)
+        defaults.set(stored, forKey: key)
+
+        let state = AppState(defaults: defaults)
+        defer { state.terminal.shutdown() }
+        #expect(state.userProfiles == [original.userProfiles[0], original.userProfiles[2]])
+        try state.saveAppearance(named: "Added")
+        let restored = AppState(defaults: defaults)
+        defer { restored.terminal.shutdown() }
+        #expect(restored.userProfiles.map(\.name) == ["First", "Last", "Added"])
+        #expect(defaults.data(forKey: "drum.profiles.v1.recovery") == stored,
+                "Saving again must not destroy the record this build could not read")
+
+        // A list that cannot be read at all is kept too.
+        let damaged = Data("not JSON".utf8)
+        defaults.set(damaged, forKey: key)
+        let empty = AppState(defaults: defaults)
+        defer { empty.terminal.shutdown() }
+        #expect(empty.userProfiles.isEmpty)
+        #expect(defaults.data(forKey: "drum.profiles.v1.recovery") == damaged)
+    }
+
     @Test func selectedLargeFileIsRejectedByBoundedReader() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("drum-profile-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }
