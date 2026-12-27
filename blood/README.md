@@ -11,6 +11,7 @@ You need macOS 26, Xcode 26 or later with the Metal Toolchain
 
 ```sh
 cd blood
+blood pkg fetch   # once, for the packages Blood ships
 blood run
 open target/Drum.app
 ```
