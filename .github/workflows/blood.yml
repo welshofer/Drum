@@ -1,0 +1,63 @@
+# Tests the Blood version on Linux and builds and checks the real app on a Mac.
+name: Blood
+
+on:
+  pull_request:
+    paths: ["blood/**", "Drum/Resources/**", ".github/workflows/blood.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blood-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD: 0.0.23
+
+defaults:
+  run:
+    working-directory: blood
+
+jobs:
+  test:
+    name: Logic and real shells
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz"
+          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  blood-$BLOOD-linux-x86_64.tar.gz" | sha256sum -c
+          mkdir toolchain && tar xzf "blood-$BLOOD-linux-x86_64.tar.gz" -C toolchain
+          dirname "$(find "$PWD/toolchain" -name blood -type f -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - run: blood test
+
+  mac:
+    name: The Mac app
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blood
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-macos-arm64.tar.gz"
+          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  blood-$BLOOD-macos-arm64.tar.gz" | shasum -a 256 -c
+          mkdir toolchain && tar xzf "blood-$BLOOD-macos-arm64.tar.gz" -C toolchain
+          dirname "$(find "$PWD/toolchain" -name blood -type f -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - name: Metal Toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - run: blood test
+      - run: blood run -- --test
+      - name: Zip the app
+        if: always()
+        run: test -d target/Drum.app && ditto -c -k --keepParent target/Drum.app target/checks/Drum.app.zip || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drum-blood
+          path: blood/target/checks
+          if-no-files-found: ignore
