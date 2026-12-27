@@ -52,6 +52,7 @@ final class DrumTerminalView: AccessibleTerminalView {
         let start = observer == nil ? 0 : CACurrentMediaTime()
         super.dataReceived(slice: slice)
         observer?.receivedOutput(start: start, end: CACurrentMediaTime())
+        session?.noteOutput()
     }
 
     /// Use SwiftTerm's parsed BEL event: an OSC terminator is not a bell.

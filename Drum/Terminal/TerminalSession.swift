@@ -44,6 +44,7 @@ final class TerminalSession {
     @ObservationIgnored private var cleanup: Task<Void, Never>?
     @ObservationIgnored private var restarts: [Date] = []
     @ObservationIgnored private var restart: Task<Void, Never>?
+    @ObservationIgnored private var lastOutput: ContinuousClock.Instant?
     private(set) var isShuttingDown = false
     @ObservationIgnored private let restartDelay: Duration
 
@@ -88,7 +89,7 @@ final class TerminalSession {
     }
 
     func startIfNeeded() {
-        guard !isShuttingDown, !isRunning, launchError == nil else { return }
+        guard !isShuttingDown, !isRunning, launchError == nil, restart == nil else { return }
         launch(view, restartDirectory)
         isRunning = view.process.running
         if isRunning {
@@ -196,17 +197,62 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         let status = TerminalWaitStatus.describe(exitCode)
         let now = Date()
         restarts = restarts.filter { now.timeIntervalSince($0) < Self.restartWindow } + [now]
-        guard restarts.count <= Self.maxRestarts else {
-            view.feed(text: "\r\n\u{1B}[1m[shell exited (\(status)) \(Self.maxRestarts) times in a minute; not restarting. ⌘R to try again]\u{1B}[0m\r\n")
-            return
-        }
-        view.feed(text: "\r\n\u{1B}[2m[shell exited (\(status))] restarting…\u{1B}[0m\r\n")
+        let restarting = restarts.count <= Self.maxRestarts
+        let notice = restarting
+            ? "\u{1B}[2m[shell exited (\(status))] restarting…"
+            : "\u{1B}[1m[shell exited (\(status)) \(Self.maxRestarts) times in a minute; not restarting. ⌘R to try again]"
         let delay = restartDelay
         restart = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
+            await self?.waitForQuietOutput()
             guard !Task.isCancelled, let self, !isShuttingDown else { return }
             restart = nil
-            startIfNeeded()
+            resetProgramModes()
+            view.feed(text: "\r\n\(notice)\u{1B}[0m\r\n")
+            if restarting { startIfNeeded() }
+        }
+    }
+
+    func noteOutput() {
+        lastOutput = .now
+    }
+
+    /// A shell's last output can arrive after its exit, and must land on the
+    /// screen it was written for. Wait until two sleeps in a row pass without
+    /// any: output queued behind the first wake-up gets in during the second.
+    /// A background job that keeps writing cannot hold up the next shell for
+    /// good. SwiftTerm does not say which process output came from, so such a
+    /// job can still draw afterwards.
+    private func waitForQuietOutput() async {
+        let deadline = ContinuousClock.now + .seconds(3)
+        var quietSleeps = 0
+        while quietSleeps < 2, !Task.isCancelled, .now < deadline {
+            let before = lastOutput
+            try? await Task.sleep(for: .milliseconds(50))
+            quietSleeps = lastOutput == before ? quietSleeps + 1 : 0
+        }
+    }
+
+    /// The next shell inherits this terminal, and a program that died never
+    /// switched its modes off. Clear them; keep the screen and scrollback.
+    private func resetProgramModes() {
+        let terminal = view.getTerminal()
+        // Cancel a sequence cut off halfway, or it would swallow the next one.
+        // A cut-off device string would still wait for another one's end, so
+        // replace it with a whole query. No process is running to be answered.
+        view.feed(text: "\u{1A}\u{1B}P$qm\u{1B}\\")
+        if terminal.isCurrentBufferAlternate { view.feed(text: "\u{1B}[?1049l") }
+        // Both screens' keyboard modes, margins, character sets, reverse video,
+        // mouse and paste. It leaves mouse encoding, focus reports, synchronized
+        // output and the cursor, which the soft reset shows again.
+        terminal.setup(isReset: false)
+        view.feed(text: "\u{1B}[?1004;1006;2026l\u{1B}[0 q\u{1B}[!p")
+        // The restored cursor can sit above existing text. Continue below it.
+        var lines: [BufferLine] = []
+        while let line = terminal.bufferLine(atRow: lines.count) { lines.append(line) }
+        let screen = Array(lines.suffix(terminal.rows))
+        if let last = screen.lastIndex(where: { $0.getTrimmedLength() > 0 }), last > terminal.buffer.y {
+            view.feed(text: "\u{1B}[\(last + 1)H")
         }
     }
 }
