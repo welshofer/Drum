@@ -230,6 +230,17 @@ struct TerminalAudioTests {
         #expect(!decoded.bell.enabled)
     }
 
+    @Test func oneUnreadableSoundFieldKeepsTheOthers() throws {
+        let json = #"{"bell":{"enabled":true,"volume":0.6},"hum":{"enabled":true},"keyClick":"loud","mains":50,"flybackPitch":99999}"#
+        let sound = try JSONDecoder().decode(SoundSettings.self, from: Data(json.utf8))
+        #expect(sound.bell == SoundOption(enabled: true, volume: 0.6))
+        #expect(sound.hum == SoundOption(enabled: true, volume: 0.2), "A missing volume uses that sound's default")
+        #expect(sound.mains == .hz50)
+        let defaults = SoundSettings()
+        #expect(sound.keyClick == defaults.keyClick && sound.boot == defaults.boot && sound.flyback == defaults.flyback)
+        #expect(sound.flybackPitch == defaults.flybackPitch)
+    }
+
     @Test func onlyParsedBELRingsAndOnlyTerminalKeysClick() throws {
         let view = DrumTerminalView(frame: NSRect(x: 0, y: 0, width: 500, height: 200))
         let events = RecordingSoundEvents()
