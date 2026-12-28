@@ -21,6 +21,8 @@ That feeling is the inspiration. Drum is an independent project with its own Swi
 - Offers amber, green, white, and custom phosphors, plus a **Preserve Colours** mode for ANSI and true-colour output.
 - Includes Glass TTY VT220, IBM VGA 8×16, and system monospace fonts, with quick font zoom.
 - Saves complete appearance profiles and imports/exports them as JSON. Vintage Amber, Green Screen, Cool White, and Daily Driver are included.
+- Keeps 500 to 10,000 lines of history. Selected text stays selected while more output arrives, as long as it is in the history, except in programs that read the mouse.
+- Takes dropped files as paths, offers Copy and Paste on right-click, and shows a bell in the Dock while another app is in front.
 - Provides optional synthesized boot tones, terminal bells, key clicks, CRT flyback whine, and system hum. Sounds start off and pause when Drum is inactive.
 - Lets you turn CRT effects off while keeping the same running shell.
 

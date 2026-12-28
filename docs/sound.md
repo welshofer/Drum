@@ -10,7 +10,7 @@ Settings → Sound provides independent switches, volume sliders, and previews f
 | CRT flyback whine | Quiet sine at 15,734 or 15,625 Hz | Continuous while enabled and active |
 | System hum | 50 or 60 Hz, plus second and third harmonics | Continuous while enabled and active |
 
-All switches default to off. Sound preferences persist independently of CRT visual settings. Volume zero mutes a sound. Sounds stop when Drum becomes inactive or powers off; enabled ambient sounds return when it becomes active again. Returning to the app does not replay the boot tone. Ambient start/stop and level changes use short fades.
+All switches default to off. Sound preferences persist independently of CRT visual settings. Volume zero mutes a sound. Sounds stop when Drum becomes inactive or powers off; enabled ambient sounds return when it becomes active again. A bell that rings while Drum is inactive shows in the Dock instead, unless the Terminal settings turn that off. Returning to the app does not replay the boot tone. Ambient start/stop and level changes use short fades.
 
 Previews work without enabling the corresponding switch and do not loop. Leaving the Sound tab or deactivating the app stops a preview. Bell playback is bounded to one voice, so a flood of BELs cannot queue minutes of audio. Key clicks use at most four prepared voices. Command shortcuts, modifier-only keys, paste content, terminal responses, and incoming text do not generate clicks. An OSC sequence terminated by BEL does not ring.
 
