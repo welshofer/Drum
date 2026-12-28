@@ -240,6 +240,17 @@ struct AppearanceProfileTests {
         #expect(defaults.data(forKey: "drum.profiles.v1.recovery") == damaged)
     }
 
+    @Test func exportSuggestsTheProfileNameAsASafeVisibleFileName() throws {
+        let appearance = AppearanceProfile.factory[0].appearance
+        for (name, file) in [("Vintage Amber", "Vintage Amber"), ("Night/Shift: 2", "Night-Shift- 2"), (".hidden", "hidden"),
+                             ("...", "Drum Appearance"), ("界 café", "界 café"), (".\u{301}Amber", "\u{301}Amber"), ("a/\u{301}b", "a-\u{301}b"),
+                             (String(repeating: "🎨", count: 64), String(repeating: "🎨", count: 62))] {
+            let profile = AppearanceProfile(id: "test", name: name, appearance: appearance)
+            let suggested = try AppearanceProfileDocument(profile: profile).fileName
+            #expect(suggested == file && (suggested + ".json").utf8.count <= 255)
+        }
+    }
+
     @Test func selectedLargeFileIsRejectedByBoundedReader() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("drum-profile-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: url) }

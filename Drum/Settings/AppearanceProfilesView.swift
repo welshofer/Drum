@@ -92,7 +92,7 @@ struct AppearanceProfilesView: View {
             }
         }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json,
-                      defaultFilename: "Drum Appearance") { result in
+                      defaultFilename: document?.fileName) { result in
             if case .failure(let error) = result { showError(error) }
         }
         .alert("Profile Could Not Be Saved or Opened", isPresented: Binding(
