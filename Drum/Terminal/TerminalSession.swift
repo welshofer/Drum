@@ -50,7 +50,7 @@ final class TerminalSession {
 
     init(defaults: UserDefaults = .standard,
          restartDelay: Duration = .milliseconds(600),
-         launch: @escaping @MainActor (DrumTerminalView, String) -> Void = TerminalSession.launchShell) {
+         launch: @escaping @MainActor (DrumTerminalView, String) -> Void = { launchShell($0, directory: $1) }) {
         self.launch = launch
         self.restartDelay = restartDelay
         view = DrumTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 300))
@@ -109,8 +109,14 @@ final class TerminalSession {
         startIfNeeded()
     }
 
-    private static func launchShell(_ view: DrumTerminalView, directory: String) {
-        let shell = Self.loginShell
+    /// A login shell can disappear, for example when Homebrew removes it. Say
+    /// so and use the system's, or there would be no terminal to repair it from.
+    static func launchShell(_ view: DrumTerminalView, directory: String, shell login: String = loginShell) {
+        var isFolder: ObjCBool = false
+        let files = FileManager.default
+        let canRun = files.fileExists(atPath: login, isDirectory: &isFolder) && !isFolder.boolValue && files.isExecutableFile(atPath: login)
+        let shell = canRun ? login : "/bin/zsh"
+        if !canRun { view.feed(text: "[\(login) is not a program that can run; using \(shell)]\r\n") }
         view.startProcess(executable: shell,
                           args: ["-l"],
                           environment: Self.environment(shell: shell),

@@ -23,6 +23,30 @@ struct TerminalSessionTests {
         #expect(terminations == 0)
     }
 
+    @Test func aMissingLoginShellStillLeavesAWorkingTerminal() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        // A folder and a plain text file cannot run either.
+        for login in ["/nowhere/bin/fish", directory.path, "/etc/hosts"] {
+            let session = TerminalSession(restartDelay: .seconds(60)) { view, path in
+                TerminalSession.launchShell(view, directory: path, shell: login)
+            }
+            defer { session.shutdown() }
+            func screen() -> String { String(decoding: session.view.getTerminal().getBufferAsData(), as: UTF8.self) }
+            // The new shell copies this at once. It keeps the user's own zsh files out.
+            let before = getenv("ZDOTDIR").map { String(cString: $0) }
+            setenv("ZDOTDIR", directory.path, 1)
+            session.startIfNeeded()
+            if let before { setenv("ZDOTDIR", before, 1) } else { unsetenv("ZDOTDIR") }
+            #expect(screen().replacingOccurrences(of: "\n", with: "").hasPrefix("[\(login) is not a program that can run; using /bin/zsh]"))
+            session.view.send(txt: "echo \"<$SHELL>\"; exit 3\n")
+            let deadline = ContinuousClock.now + .seconds(20)
+            while session.isRunning || !screen().contains("\n</bin/zsh>"), .now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(!session.isRunning && screen().contains("\n</bin/zsh>"), "\(screen())")
+        }
+    }
+
     @Test func restartUsesOnlyAnExistingLocalReportedDirectory() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
