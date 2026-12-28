@@ -157,6 +157,12 @@ final class AppState {
         return profile
     }
 
+    /// The profile keeps its name and place, and gives up the look it held.
+    func updateProfile(id: String) {
+        guard let index = userProfiles.firstIndex(where: { $0.id == id }) else { return }
+        userProfiles[index] = AppearanceProfile(id: id, name: userProfiles[index].name, appearance: currentAppearance)
+    }
+
     func removeAppearance(id: String) {
         userProfiles.removeAll { $0.id == id }
     }

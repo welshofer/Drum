@@ -78,6 +78,36 @@ struct AppearanceProfileTests {
         #expect(state.currentAppearance == reset && saved.appearance == tuned)
     }
 
+    @Test func aSavedProfileCanTakeOverTheCurrentLook() throws {
+        let suite = "drum.profiles.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        defer { state.terminal.shutdown() }
+        state.crt.vignette = 0.9
+        let first = try state.saveAppearance(named: "First")
+        let second = try state.saveAppearance(named: "Second")
+        state.crt.vignette = 0.4
+        #expect(state.canUpdateProfile(id: first.id) && !state.canUpdateProfile(id: "factory.amber") && !state.canUpdateProfile(id: "gone"))
+        state.updateProfile(id: first.id)
+        let look = state.currentAppearance
+        #expect(state.userProfiles == [AppearanceProfile(id: first.id, name: "First", appearance: look), second])
+        #expect(!state.canUpdateProfile(id: first.id), "Nothing is left to save")
+        // An unsaved look that is waiting to be restored keeps waiting.
+        state.crt.vignette = 0.6
+        let waiting = state.currentAppearance
+        state.apply(second)
+        state.crt.vignette = 0.4
+        state.updateProfile(id: second.id)
+        state.restoreAppearance()
+        #expect(state.currentAppearance == waiting)
+        let relaunched = AppState(defaults: defaults)
+        defer { relaunched.terminal.shutdown() }
+        #expect(relaunched.userProfiles.map(\.appearance) == [look, look])
+        state.updateProfile(id: "factory.amber")
+        #expect(AppearanceProfile.factory[0].appearance != state.currentAppearance)
+    }
+
     @Test func importRejectsInvalidDocumentsWithoutPartialMutation() throws {
         let suite = "drum.profiles.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

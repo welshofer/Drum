@@ -20,6 +20,10 @@ extension AppState {
         replaceAppearance(with: appearance)
     }
 
+    func canUpdateProfile(id: String) -> Bool {
+        userProfiles.contains { $0.id == id && $0.appearance != currentAppearance }
+    }
+
     var canRestoreAppearance: Bool { unsavedAppearance != nil && unsavedAppearance != currentAppearance }
 
     func restoreAppearance() {
