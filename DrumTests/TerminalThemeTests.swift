@@ -27,6 +27,40 @@ struct TerminalThemeTests {
         #expect(theme.palette.allSatisfy { $0.blue == 0 })
     }
 
+    @Test @MainActor func selectedTextIsReadableWithoutTheTubeEffects() throws {
+        let blue = Phosphor(red: 0, green: 0, blue: 1, bloomRadius: 0, bloomStrength: 0)
+        let full = Phosphor(red: 1, green: 1, blue: 1, bloomRadius: 0, bloomStrength: 0)
+        let font = NSFont.monospacedSystemFont(ofSize: 14, weight: .regular)
+        let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 300, height: 100))
+        var previous: TerminalTheme?
+        for phosphor in [Phosphor.p3Amber, .p1Green, .p4White, blue, full] {
+            for crtEnabled in [true, false] {
+                let theme = TerminalTheme(font: font, phosphor: phosphor, crtEnabled: crtEnabled)
+                theme.apply(to: view, previous: previous)
+                previous = theme
+                let background = view.selectedTextBackgroundColor
+                #expect(background == phosphor.nsColor(brightness: 0.45))
+                if crtEnabled {
+                    #expect(view.selectedTextForegroundColor == .black, "The mask and bloom depend on this look")
+                } else {
+                    let ratio = try contrast(view.selectedTextForegroundColor, background)
+                    #expect(ratio >= 4.5, "\(phosphor) gives \(ratio):1")
+                }
+            }
+        }
+    }
+
+    /// WCAG 2 contrast ratio.
+    private func contrast(_ a: NSColor, _ b: NSColor) throws -> Double {
+        func luminance(_ color: NSColor) throws -> Double {
+            let c = try #require(color.usingColorSpace(.sRGB))
+            func linear(_ v: CGFloat) -> Double { v <= 0.04045 ? Double(v) / 12.92 : pow((Double(v) + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(c.redComponent) + 0.7152 * linear(c.greenComponent) + 0.0722 * linear(c.blueComponent)
+        }
+        let (x, y) = (try luminance(a), try luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
     @Test func brightVariantsAreBrighter() {
         for i in 0..<8 {
             #expect(TerminalTheme.ansiBrightness[i + 8] > TerminalTheme.ansiBrightness[i])

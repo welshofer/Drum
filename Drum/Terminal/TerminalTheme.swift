@@ -7,17 +7,19 @@ struct TerminalTheme: Equatable {
     let font: NSFont
     let phosphor: Phosphor
     let colourMode: TerminalColourMode
+    let crtEnabled: Bool
 
-    init(font: NSFont, phosphor: Phosphor, colourMode: TerminalColourMode = .monochrome) {
+    init(font: NSFont, phosphor: Phosphor, colourMode: TerminalColourMode = .monochrome, crtEnabled: Bool = true) {
         self.font = font
         self.phosphor = phosphor
         self.colourMode = colourMode
+        self.crtEnabled = crtEnabled
     }
 
     @MainActor
     init(state: AppState) {
         self.init(font: Self.font(for: state.font, size: state.fontSize),
-                  phosphor: state.crt.phosphor, colourMode: state.crt.colourMode)
+                  phosphor: state.crt.phosphor, colourMode: state.crt.colourMode, crtEnabled: state.crt.enabled)
     }
 
     static func font(for choice: TerminalFontChoice, size: Double) -> NSFont {
@@ -72,7 +74,11 @@ struct TerminalTheme: Equatable {
             view.caretColor = foreground
             view.caretTextColor = .black
             view.selectedTextBackgroundColor = phosphor.nsColor(brightness: 0.45)
-            view.selectedTextForegroundColor = .black
+        }
+        if previous?.crtEnabled != crtEnabled {
+            // The tube's gain and bloom lift the background well clear of black
+            // text. Drawn directly, only white is readable on every phosphor.
+            view.selectedTextForegroundColor = crtEnabled ? .black : .white
         }
         if previous?.phosphor != phosphor || previous?.colourMode != colourMode {
             view.installColors(palette)
