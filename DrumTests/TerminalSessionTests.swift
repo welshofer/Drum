@@ -532,6 +532,33 @@ struct TerminalSessionTests {
         #expect(String(decoding: session.view.getTerminal().getBufferAsData(), as: UTF8.self).hasPrefix("before\nprompt"))
     }
 
+    @Test func rightClickOffersTheEditCommands() throws {
+        let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        func menu(_ type: NSEvent.EventType) throws -> NSMenu? {
+            let click = try #require(NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: type == .leftMouseDown ? .control : [],
+                                                       timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            let menu = view.menu(for: click)
+            menu?.update()
+            return menu
+        }
+        view.feed(text: "some text")
+        let first = try #require(try menu(.rightMouseDown))
+        #expect(first.items.map(\.title) == ["Copy", "Paste", "", "Select All"])
+        #expect(first.items.map(\.isEnabled) == [false, true, false, true], "Nothing is selected yet")
+        for (start, end) in [(2, 2), (15, 20)] { // Between two letters, and beside the text.
+            view.selection.setSelection(start: Position(col: start, row: 0), end: Position(col: end, row: 0))
+            #expect(try #require(try menu(.rightMouseDown)).items[0].isEnabled == false, "Copying no text would empty the clipboard")
+        }
+        first.performActionForItem(at: 3)
+        #expect(view.selection.active)
+        #expect(try #require(try menu(.rightMouseDown)).items[0].isEnabled)
+        #expect(view.selection.active, "Asking for the menu keeps the selection")
+        #expect(try menu(.leftMouseDown) != nil, "Control-click works as well")
+        view.feed(text: "\u{1B}[?1000h")
+        #expect(try menu(.leftMouseDown) == nil, "The program gets this click")
+        #expect(try menu(.rightMouseDown) != nil)
+    }
+
     @Test func quitCancelsPendingRestartAndRejectsFurtherLaunches() async throws {
         var attempts = 0
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in attempts += 1 }

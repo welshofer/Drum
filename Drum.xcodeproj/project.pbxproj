@@ -26,6 +26,7 @@
 		379A40F5C42986DDF2B950ED /* TerminalLinkPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B3B74E379E7C05CCEF8503 /* TerminalLinkPolicy.swift */; };
 		446C0F63D4A976932B39CE1A /* CRTSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F0959554B3B360303C0CF62 /* CRTSettingsTests.swift */; };
 		4D00087BA854DB0BCE364A5C /* TerminalColourMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52090DA9E29A1851FB4745E /* TerminalColourMode.swift */; };
+		4F3A0F88D3B1068567553319 /* DrumTerminalView+Menu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36345830839631726F8A076C /* DrumTerminalView+Menu.swift */; };
 		51257DA75B8EE3FAE5000AB0 /* SoundSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6472B824B16A45704FAFFBB7 /* SoundSettingsView.swift */; };
 		537A0F7A2FB64D7646E1F880 /* SoundSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51AA686926331863EB06E336 /* SoundSettings.swift */; };
 		54AA9E66998490AECD331CF9 /* TerminalColourTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A981E2FCBB072F07D05A34F2 /* TerminalColourTests.swift */; };
@@ -102,6 +103,7 @@
 		2F06DF22B4EBE6B9DB5555F6 /* DrumTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrumTerminalView.swift; sourceTree = "<group>"; };
 		304C1C0A499182F28B90AD9D /* TerminalThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalThemeTests.swift; sourceTree = "<group>"; };
 		31ACC088B79255497356FE35 /* PowerOnTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerOnTransition.swift; sourceTree = "<group>"; };
+		36345830839631726F8A076C /* DrumTerminalView+Menu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DrumTerminalView+Menu.swift"; sourceTree = "<group>"; };
 		44AEBF8A595BB98DF3453745 /* TerminalClipboardPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalClipboardPolicyTests.swift; sourceTree = "<group>"; };
 		44B043D74DF45B0F38B4DBE6 /* Fonts */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Fonts; path = Drum/Resources/Fonts; sourceTree = SOURCE_ROOT; };
 		466C956081493536089493E0 /* TerminalWorkingDirectory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalWorkingDirectory.swift; sourceTree = "<group>"; };
@@ -217,6 +219,7 @@
 				1EF6F957A46F4FC4C5C71ABA /* AccessibleTerminalView.swift */,
 				5D708C981AE7BC5A6E4DA308 /* CaretOverlay.swift */,
 				2F06DF22B4EBE6B9DB5555F6 /* DrumTerminalView.swift */,
+				36345830839631726F8A076C /* DrumTerminalView+Menu.swift */,
 				97FACE56781368683A16578A /* GlowOverlay.swift */,
 				1FABE50902531EBFDCB15FE9 /* TerminalAccessibilitySnapshot.swift */,
 				19F68692303E291295286F84 /* TerminalBitmapStore.swift */,
@@ -467,6 +470,7 @@
 				F30604E85550259BE335D9A6 /* DockBell.swift in Sources */,
 				E7A4FC89F8A02BB076128F25 /* DrumApp.swift in Sources */,
 				A65A11D567B2AA6168CCD036 /* DrumBundle.swift in Sources */,
+				4F3A0F88D3B1068567553319 /* DrumTerminalView+Menu.swift in Sources */,
 				08C706A246F806E29641B1F2 /* DrumTerminalView.swift in Sources */,
 				5C496ED8AEC10DFE41340582 /* GlowOverlay.swift in Sources */,
 				73046398286848B78A81A230 /* Phosphor.swift in Sources */,

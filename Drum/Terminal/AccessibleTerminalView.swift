@@ -120,6 +120,13 @@ class AccessibleTerminalView: LocalProcessTerminalView {
         NSAccessibility.post(element: self, notification: .valueChanged)
         NSAccessibility.post(element: self, notification: .selectedTextChanged)
     }
+    /// SwiftTerm offers Copy for any selection, also one without text, as after
+    /// a double-click on a comma or beside a line. That would empty the clipboard.
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(copy(_:)), getSelection()?.isEmpty != false { return false }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func selectionChanged(source: Terminal) {
         super.selectionChanged(source: source)
         if selection.active {
