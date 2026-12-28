@@ -61,6 +61,9 @@ final class AppState {
         }
     }
     static let scrollbackChoices = [500, 1_000, 5_000, 10_000]
+    /// The last look that a profile or a tube reset replaced and that no profile
+    /// holds. Kept until Drum quits.
+    var unsavedAppearance: AppearanceConfiguration?
     private(set) var userProfiles: [AppearanceProfile] { didSet { store.save(userProfiles, for: .profiles) } }
 
     var sound: SoundSettings {

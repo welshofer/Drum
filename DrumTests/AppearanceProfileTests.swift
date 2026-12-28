@@ -43,6 +43,41 @@ struct AppearanceProfileTests {
         #expect(state.terminal.view === view && view.getTerminal() === terminal)
     }
 
+    @Test func anUnsavedLookSurvivesTryingProfilesAndResettingTheTube() throws {
+        let suite = "drum.profiles.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        defer { state.terminal.shutdown() }
+        state.apply(AppearanceProfile.factory[1])
+        state.apply(AppearanceProfile.factory[2])
+        state.select(.ibmVGA)
+        state.fontSize = 27
+        state.customColor = .init(red: 0.2, green: 0.6, blue: 0.9)
+        state.crt.vignette = 0.9
+        let tuned = state.currentAppearance
+        #expect(!state.canRestoreAppearance)
+        for profile in AppearanceProfile.factory {
+            state.apply(profile)
+            #expect(state.currentAppearance == profile.appearance && state.canRestoreAppearance)
+        }
+        state.restoreAppearance()
+        #expect(state.currentAppearance == tuned && !state.canRestoreAppearance, "However many profiles were tried")
+        state.resetTube()
+        let reset = state.currentAppearance
+        #expect(state.crt.vignette == CRTSettings().vignette && state.crt.phosphor == tuned.crt.phosphor && state.font == .ibmVGA)
+        state.restoreAppearance()
+        #expect(state.currentAppearance == tuned)
+        state.restoreAppearance()
+        #expect(state.currentAppearance == reset, "Two unsaved looks take turns")
+        state.restoreAppearance()
+        // A saved look is in the list, so it does not push out an unsaved one.
+        let saved = try state.saveAppearance(named: "Tuned")
+        state.apply(AppearanceProfile.factory[0])
+        state.restoreAppearance()
+        #expect(state.currentAppearance == reset && saved.appearance == tuned)
+    }
+
     @Test func importRejectsInvalidDocumentsWithoutPartialMutation() throws {
         let suite = "drum.profiles.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

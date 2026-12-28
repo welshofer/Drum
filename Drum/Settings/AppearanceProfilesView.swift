@@ -30,6 +30,7 @@ struct AppearanceProfilesView: View {
                 HStack {
                     Button("Apply Profile") { if let selected { state.apply(selected) } }
                         .disabled(selected == nil)
+                    RestoreAppearanceButton()
                     Button("Remove", role: .destructive) {
                         state.removeAppearance(id: selectedID)
                         selectedID = "factory.amber"

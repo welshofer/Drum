@@ -9,8 +9,27 @@ extension AppState {
         return .init(crt: crt, preset: matches ? preset : .custom, font: font, fontSize: fontSize)
     }
 
-    func apply(_ profile: AppearanceProfile) {
-        let appearance = profile.appearance
+    func apply(_ profile: AppearanceProfile) { replaceAppearance(with: profile.appearance) }
+
+    /// Phosphor, colour mode and font are not part of the tube.
+    func resetTube() {
+        var appearance = currentAppearance
+        appearance.crt = CRTSettings()
+        appearance.crt.phosphor = crt.phosphor
+        appearance.crt.colourMode = crt.colourMode
+        replaceAppearance(with: appearance)
+    }
+
+    var canRestoreAppearance: Bool { unsavedAppearance != nil && unsavedAppearance != currentAppearance }
+
+    func restoreAppearance() {
+        if let unsavedAppearance { replaceAppearance(with: unsavedAppearance) }
+    }
+
+    private func replaceAppearance(with appearance: AppearanceConfiguration) {
+        let current = currentAppearance
+        guard current != appearance else { return }
+        if !appearanceProfiles.contains(where: { $0.appearance == current }) { unsavedAppearance = current }
         crt = appearance.crt
         preset = appearance.preset
         font = appearance.font

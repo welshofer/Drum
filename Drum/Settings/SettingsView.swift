@@ -46,6 +46,11 @@ private struct AppearanceSettingsView: View {
                     .help("Adds subtle motion to the CRT picture. Cursor blinking, terminal updates, and power transitions are separate. Reduce Motion pauses wobble.")
                 CRTSlidersView(crt: $state.crt)
                     .disabled(!state.crt.enabled)
+                HStack {
+                    Button("Reset tube to defaults") { state.resetTube() }
+                        .disabled(!state.crt.enabled)
+                    RestoreAppearanceButton()
+                }
             } header: {
                 Text("Tube")
             } footer: {
@@ -82,13 +87,16 @@ struct CRTSlidersView: View {
         LabeledSlider("Aperture grille", value: $crt.grille, in: 0...0.3, format: "%.2f")
         LabeledSlider("Vignette", value: $crt.vignette, in: 0...1.5, format: "%.2f")
         LabeledSlider("Bezel radius", value: $crt.bezelCornerRadius, in: 0...120, format: "%.0f pt")
-        Button("Reset tube to defaults") {
-            let phosphor = crt.phosphor
-            let mode = crt.colourMode
-            crt = CRTSettings()
-            crt.phosphor = phosphor
-            crt.colourMode = mode
-        }
+    }
+}
+
+struct RestoreAppearanceButton: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        Button("Restore Unsaved Look") { state.restoreAppearance() }
+            .disabled(!state.canRestoreAppearance)
+            .help("Brings back the last look that a profile or a reset replaced, if it was not saved as a profile.")
     }
 }
 
