@@ -571,6 +571,15 @@ struct TerminalSessionTests {
         #expect(TerminalSession.languageSetting(for: "fr-FR", region: "CA") == "fr_FR.UTF-8")
     }
 
+    @Test func shellSeesTheRealAppVersion() throws {
+        let environment = TerminalSession.environment(shell: "/bin/sh", version: "9.8.7")
+        #expect(environment.contains("TERM_PROGRAM=Drum") && environment.contains("TERM_PROGRAM_VERSION=9.8.7"))
+        #expect(!TerminalSession.environment(shell: "/bin/sh", version: nil).contains { $0.hasPrefix("TERM_PROGRAM_VERSION=") },
+                "An unknown version must not pass on the parent terminal's")
+        let bundled = try #require(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        #expect(TerminalSession.environment(shell: "/bin/sh").contains("TERM_PROGRAM_VERSION=\(bundled)"))
+    }
+
     @Test func quitCancelsPendingRestartAndRejectsFurtherLaunches() async throws {
         var attempts = 0
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in attempts += 1 }

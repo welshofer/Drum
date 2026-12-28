@@ -78,13 +78,16 @@ final class TerminalSession {
 
     /// The whole inherited environment (SSH agent, locale, TMPDIR and all),
     /// with the terminal's own identity on top.
-    static func environment(shell: String) -> [String] {
+    static func environment(
+        shell: String,
+        version: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    ) -> [String] {
         var env = ProcessInfo.processInfo.environment
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["SHELL"] = shell
         env["TERM_PROGRAM"] = "Drum"
-        env["TERM_PROGRAM_VERSION"] = "0.1.0"
+        env["TERM_PROGRAM_VERSION"] = version
         if env["LANG"] == nil { env["LANG"] = languageSetting(for: Locale.preferredLanguages.first ?? "", region: Locale.current.region?.identifier) }
         return env.map { "\($0.key)=\($0.value)" }
     }
