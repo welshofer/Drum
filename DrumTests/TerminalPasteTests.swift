@@ -41,6 +41,58 @@ struct TerminalPasteTests {
         #expect(sent(pasting: text, bracketed: false) == text)
     }
 
+    @Test func droppedFilesArriveAsPathsTheShellReadsBack() throws {
+        let view = TerminalSession { _, _ in }.view
+        let input = SentInput()
+        view.terminalDelegate = input
+        #expect(Set(view.registeredDraggedTypes).isSuperset(of: [.fileURL, .string]))
+        let pasteboard = NSPasteboard(name: .init("drum.drop.tests.\(UUID().uuidString)"))
+        defer { pasteboard.releaseGlobally() }
+        func drop(_ items: [any NSPasteboardWriting]) -> Bool {
+            input.bytes = []
+            pasteboard.clearContents()
+            pasteboard.writeObjects(items)
+            let drag = FakeDrag(pasteboard)
+            #expect(view.draggingEntered(drag) == .copy)
+            return view.performDragOperation(drag)
+        }
+        func files(_ paths: [String]) -> [NSURL] { paths.map { NSURL(fileURLWithPath: $0) } }
+
+        let names = ["plain.txt", "Screenshot 2026-12-27 at 9.41.00.png", "it's \"quoted\"", "$HOME `id` $(id); & | < > # !",
+                     "*?[a]{b,c}~^=\\", "日本語 cafe\u{301} 👩‍👩‍👧"]
+        #expect(drop(files(["/tmp/a b/plain.txt"])) && input.text == #"/tmp/a\ b/plain.txt "#)
+        let paths = names.map { "/tmp/drum drop/\($0)" }
+        #expect(drop(files(paths)))
+        // Without the user's own startup files, whose output would mix in.
+        for (shell, options) in [("/bin/sh", ["-c"]), ("/bin/bash", ["-c"]), ("/bin/zsh", ["-f", "-c"]), ("/bin/tcsh", ["-f", "-c"])] {
+            let process = Process()
+            let output = Pipe()
+            process.executableURL = URL(fileURLWithPath: shell)
+            process.arguments = options + ["/usr/bin/printf '%s\\n' \(input.text)"]
+            process.environment = ["LC_ALL": "en_US.UTF-8"]
+            process.standardOutput = output
+            try process.run()
+            let read = output.fileHandleForReading.readDataToEndOfFile()
+            #expect(read == Data((paths.joined(separator: "\n") + "\n").utf8), "\(shell): \(String(decoding: read, as: UTF8.self))")
+        }
+        view.feed(text: "\u{1B}[?2004h")
+        #expect(drop(files(["/tmp/x"])) && input.text == "\u{1B}[200~/tmp/x \u{1B}[201~", "A drop is a paste")
+        #expect(drop(["https://example.com\u{03}" as NSString]) && input.text == "\u{1B}[200~https://example.com\u{1B}[201~")
+        let forbidden = FakeDrag(pasteboard)
+        forbidden.draggingSourceOperationMask = .link
+        #expect(view.draggingEntered(forbidden) == [])
+        forbidden.draggingSourceOperationMask = [.link, .copy]
+        #expect(view.draggingUpdated(forbidden) == .copy, "Letting go of a key can allow it")
+        // Finder refers to files by number. This one is gone.
+        let vanished = NSPasteboardItem()
+        vanished.setString("file:///.file/id=6571367.18446744073709551", forType: .fileURL)
+        #expect(!drop([vanished] + files(["/tmp/fine"])) && input.bytes.isEmpty)
+        // A line break or Ctrl-C in a file name would act as a key press.
+        for name in ["line\nbreak", "ctrl\u{03}c", "escape\u{1B}[201~"] {
+            #expect(!drop(files(["/tmp/fine", "/tmp/\(name)"])) && input.bytes.isEmpty)
+        }
+    }
+
     @Test func pasteWithNoTextIsStillAnnounced() {
         // Programs take an empty bracketed paste as a cue to read an image.
         for text in [nil, "", "\u{03}\u{1B}"] as [String?] {
@@ -98,4 +150,26 @@ private final class SentInput: NSObject, @MainActor TerminalViewDelegate {
     func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
     func scrolled(source: SwiftTerm.TerminalView, position: Double) { scrolls += 1 }
     func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
+}
+
+@MainActor
+private final class FakeDrag: NSObject, @MainActor NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    init(_ pasteboard: NSPasteboard) { draggingPasteboard = pasteboard }
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation = [.copy, .generic, .link]
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    func resetSpringLoading() {}
 }

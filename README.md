@@ -84,6 +84,8 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 | ⌘R | Power cycle the picture while the shell keeps running |
 | ⌘⇧R | Retry a failed shell launch, when available |
 
+Drop files on the terminal to insert their paths, ready to use as arguments.
+
 Font size stays within 8–48 pt. Font changes reflow text and clear its selection while preserving the running process and terminal modes. Reduce Motion pauses sync wobble.
 
 If your keyboard layout puts characters such as `[`, `]` or `@` on Option, turn off **Edit → Use Option as Meta Key** (⌥⌘O).

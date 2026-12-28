@@ -58,6 +58,7 @@ final class TerminalSession {
         view.processDelegate = self
         view.optionAsMetaKey = true
         view.allowMouseReporting = true
+        view.registerForDraggedTypes([.fileURL, .string])
         // Without this SwiftTerm never calls `rangeChanged`, and nothing
         // downstream (mirror refresh on output, glow) would ever fire.
         view.notifyUpdateChanges = true

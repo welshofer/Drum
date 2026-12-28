@@ -18,13 +18,35 @@ enum TerminalPastePolicy {
             }
         })
     }
+
+    /// Dropped files become shell arguments, each followed by a space. Anything
+    /// else is pasted as text. A control character in a file name would act as
+    /// a key press, so such a drop is refused.
+    static func dropped(from pasteboard: NSPasteboard) -> String? {
+        let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        guard !files.isEmpty else { return pasteboard.string(forType: .string) }
+        // A file that vanished while it was dragged leaves an empty path.
+        let usable = files.allSatisfy { file in
+            file.isFileURL && file.path.hasPrefix("/") &&
+                !file.path.unicodeScalars.contains { $0.properties.generalCategory == .control }
+        }
+        guard usable else { return nil }
+        return files.map { quoted($0.path) + " " }.joined()
+    }
+
+    /// Backslashes work in every shell, unlike quotation marks around the path.
+    private static func quoted(_ path: String) -> String {
+        path.replacingOccurrences(of: #"[^A-Za-z0-9/_.,:@%+\-\x{80}-\x{10FFFF}]"#, with: #"\\$0"#, options: .regularExpression)
+    }
 }
 
 extension DrumTerminalView {
     /// SwiftTerm's paste with filtered text. An empty bracketed paste is still
     /// sent: programs read it as "the clipboard holds something else, an image".
-    func paste(from pasteboard: NSPasteboard) {
-        let text = TerminalPastePolicy.sanitized(pasteboard.string(forType: .string) ?? "")
+    func paste(from pasteboard: NSPasteboard) { paste(pasteboard.string(forType: .string) ?? "") }
+
+    private func paste(_ unfiltered: String) {
+        let text = TerminalPastePolicy.sanitized(unfiltered)
         if getTerminal().bracketedPasteMode {
             unmarkText()
             send(txt: TerminalPastePolicy.start)
@@ -37,6 +59,20 @@ extension DrumTerminalView {
         } else {
             insertText(text, replacementRange: NSRange(location: 0, length: 0))
         }
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        sender.draggingSourceOperationMask.contains(.copy) ? .copy : []
+    }
+
+    /// The keys held down can allow or forbid copying at any time.
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { draggingEntered(sender) }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard let text = TerminalPastePolicy.dropped(from: sender.draggingPasteboard) else { return false }
+        window?.makeFirstResponder(self)
+        paste(text)
+        return true
     }
 
     /// SwiftTerm's paste also drops the last key, or the next composed character
