@@ -262,6 +262,103 @@ struct TerminalSessionTests {
                 == ["Use Option as Meta Key"])
     }
 
+    @Test func selectedTextSurvivesOutputButNeverMovesToOtherText() throws {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        let terminal = view.getTerminal()
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        /// Selects the word "keep" wherever it is.
+        func select() throws {
+            let row = try #require((0..<600).last {
+                terminal.bufferLine(atRow: $0)?.translateToString(trimRight: true).hasPrefix("keep") == true
+            })
+            view.selection.setSelection(start: Position(col: 0, row: row), end: Position(col: 4, row: row))
+            #expect(view.selection.getSelectedText() == "keep")
+        }
+        output("first\r\nkeep this\r\n")
+        try select()
+        output("\rworking /")
+        output("\rworking -\r\nmore\r\n")
+        #expect(view.selection.active && view.selection.getSelectedText() == "keep")
+        // It follows its line up into the scrollback, and goes when the line does.
+        var kept = 0
+        while view.selection.active, kept < 1_000 {
+            #expect(view.selection.getSelectedText() == "keep")
+            output("line \(kept)\r\n")
+            kept += 1
+        }
+        #expect((490..<530).contains(kept), "\(kept)")
+        // Clearing the history, a reset, or another screen would leave it on other text.
+        for change in ["\u{1B}[3J", "\u{1B}c", "\u{1B}[?1049h"] {
+            output(String(repeating: "filler\r\n", count: 40) + "keep this\r\n" + String(repeating: "filler\r\n", count: 40))
+            try select()
+            output("\(change)text")
+            #expect(!view.selection.active, "\(change.debugDescription)")
+            output("\u{1B}[?1049l")
+        }
+        // One chunk can move the selection and then put its own lines back there.
+        let rows = terminal.rows
+        output("\u{1B}c" + (0..<rows * 2).map { "row \($0)" }.joined(separator: "\r\n"))
+        view.selection.setSelection(start: Position(col: 0, row: rows), end: Position(col: 5, row: rows))
+        output("\u{1B}[3J" + String(repeating: "\r\n", count: 501) + "other\u{1B}[3J")
+        #expect(view.getSelection() == nil)
+        output("\u{1B}c1\r\n2\r\nA\r\nB\r\nC\r\nD\r\n")
+        view.selection.setSelection(start: Position(col: 0, row: 2), end: Position(col: 1, row: 5))
+        output("\u{1B}[1;2r\u{1B}[2;1H\n\n\n\u{1B}[4;5r\u{1B}[4;1H\u{1B}[1LX\u{1B}[3J")
+        #expect(view.getSelection() == nil)
+        // Asking for the screen that is already there changes nothing.
+        output("\u{1B}c" + String(repeating: "filler\r\n", count: 40) + "keep this\r\n")
+        try select()
+        output("\u{1B}[?47l\u{1B}[?1047l")
+        #expect(view.selection.active)
+        // Select All means what was there, not what comes later.
+        output("last line")
+        view.selectAll()
+        let all = try #require(view.getSelection())
+        view.feed(text: "\r\n[Drum's own notice]\r\n")
+        output("later\r\nlater\r\n")
+        #expect(view.getSelection() == all && all.hasSuffix("keep this\nlast line"))
+        // Drum itself leaves the alternate screen when a program died in it.
+        output("\u{1B}[?1049hkeep this")
+        try select()
+        view.feed(text: "\u{1B}[?1049l")
+        #expect(!view.selection.active)
+        // A program that reads the mouse makes its own selections.
+        output("keep this\r\n")
+        try select()
+        output("\u{1B}[?1002hdrawing\r\n")
+        #expect(view.allowMouseReporting && !view.selection.active)
+        try select()
+        output("x")
+        #expect(!view.selection.active)
+        output("\u{1B}[?1002l\r\nkeep this\r\n")
+        try select()
+        output("x")
+        #expect(view.selection.active)
+    }
+
+    @Test func draggingOverTextKeepsItsStartWhileOutputArrives() throws {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        view.dataReceived(slice: Array("one\r\ntwo\r\nthree\r\n".utf8)[...])
+        let row = view.rowHeight
+        func drag(_ type: NSEvent.EventType, toRow line: Int, column: CGFloat) throws {
+            let cell = view.getOptimalFrameSize().width / CGFloat(view.getTerminal().cols)
+            let point = view.convert(NSPoint(x: column * cell + 2, y: view.bounds.height - (CGFloat(line) + 0.5) * row), to: nil)
+            let event = try #require(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                       context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            if type == .leftMouseDown { view.mouseDown(with: event) } else { view.mouseDragged(with: event) }
+        }
+        try drag(.leftMouseDown, toRow: 0, column: 0)
+        try drag(.leftMouseDragged, toRow: 0, column: 0)
+        try drag(.leftMouseDragged, toRow: 1, column: 1)
+        view.dataReceived(slice: Array("\rworking".utf8)[...])
+        try drag(.leftMouseDragged, toRow: 1, column: 3)
+        #expect(view.selection.getSelectedText() == "one\ntwo")
+    }
+
     @Test func quitCancelsPendingRestartAndRejectsFurtherLaunches() async throws {
         var attempts = 0
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in attempts += 1 }

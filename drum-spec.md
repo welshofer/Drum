@@ -49,6 +49,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Option key:** Option sends Meta by default. Edit → Use Option as Meta Key (⌥⌘O) or the Terminal settings turn that off, so Option types the keyboard layout's own characters. Keys that type nothing, such as arrows, Delete and Return, act as Meta either way. The choice persists and applies to the running terminal.
 
+**Selecting during output:** a selection stays on its text while a program keeps printing, and follows it into the scrollback. It ends when its lines are dropped, cleared or pushed down by a scroll region above them, when the window changes its number of rows or columns, or when a program that reads the mouse prints.
+
 **Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
 
 ## 3. Window

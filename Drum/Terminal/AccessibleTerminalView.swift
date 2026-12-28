@@ -5,6 +5,8 @@ import SwiftTerm
 /// The picture remains decorative; this view exposes scrollback and selection.
 class AccessibleTerminalView: LocalProcessTerminalView {
     private let lineTexts = TerminalLineTexts()
+    private var selectionIsAlternate = false
+    private var selectedLines: [BufferLine?] = []
     private var snapshot: TerminalAccessibilitySnapshot {
         TerminalAccessibilitySnapshot(terminal: getTerminal(), selection: selection, texts: lineTexts)
     }
@@ -59,6 +61,43 @@ class AccessibleTerminalView: LocalProcessTerminalView {
         return super.isAccessibilitySelectorAllowed(selector)
     }
 
+    /// SwiftTerm clears the selection at every output while it may report the
+    /// mouse. Allow that only while a program reads the mouse, so that text can
+    /// be selected and copied under one that keeps printing.
+    override func dataReceived(slice: ArraySlice<UInt8>) {
+        selectedLines = selection.active ? linesUnderSelection : []
+        allowMouseReporting = getTerminal().mouseMode != .off
+        super.dataReceived(slice: slice)
+        allowMouseReporting = getTerminal().mouseMode != .off
+        endSelectionOnOtherLines()
+        selectedLines = []
+        if allowMouseReporting { selection.selectNone() }
+    }
+
+    private var linesUnderSelection: [BufferLine?] {
+        [selection.start, selection.end].map { getTerminal().bufferLine(atRow: $0.row) }
+    }
+
+    /// SwiftTerm moves a selection along with scrolling lines. End it when it
+    /// could not follow them, as after clearing the history. Look after every
+    /// scroll: later output could put other text between the same two lines.
+    private func endSelectionOnOtherLines() {
+        guard selection.active, !selectedLines.isEmpty else { return }
+        if !linesUnderSelection.elementsEqual(selectedLines, by: ===) { selection.selectNone() }
+    }
+
+    override func scrolled(source terminal: Terminal, yDisp: Int) {
+        super.scrolled(source: terminal, yDisp: yDisp)
+        endSelectionOnOtherLines()
+    }
+
+    /// The other screen shows other text in the same place. SwiftTerm also calls
+    /// this when a program asks for the screen it already has.
+    override func bufferActivated(source: Terminal) {
+        super.bufferActivated(source: source)
+        if selection?.active == true, source.isCurrentBufferAlternate != selectionIsAlternate { selection.selectNone() }
+    }
+
     override func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {
         super.rangeChanged(source: source, startY: startY, endY: endY)
         NSAccessibility.post(element: self, notification: .valueChanged)
@@ -66,6 +105,13 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     }
     override func selectionChanged(source: Terminal) {
         super.selectionChanged(source: source)
+        if selection.active {
+            selectionIsAlternate = source.isCurrentBufferAlternate
+            // Select All reaches past the last line, where new ones would join it.
+            if source.bufferLine(atRow: 0) != nil, source.bufferLine(atRow: selection.end.row) == nil {
+                return selection.setSelection(start: selection.start, end: selection.end)
+            }
+        }
         NSAccessibility.post(element: self, notification: .selectedTextChanged)
     }
 }
