@@ -7,7 +7,7 @@ import SwiftTerm
 class AccessibleTerminalView: LocalProcessTerminalView {
     private let lineTexts = TerminalLineTexts()
     private var selectionIsAlternate = false
-    private var selectedLines: [BufferLine?] = []
+    private(set) lazy var keeper = SelectionKeeper(terminal: getTerminal(), selection: selection)
     private var snapshot: TerminalAccessibilitySnapshot {
         TerminalAccessibilitySnapshot(terminal: getTerminal(), selection: selection, texts: lineTexts)
     }
@@ -104,30 +104,20 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     /// mouse. Allow that only while a program reads the mouse, so that text can
     /// be selected and copied under one that keeps printing.
     override func dataReceived(slice: ArraySlice<UInt8>) {
-        selectedLines = selection.active ? linesUnderSelection : []
         allowMouseReporting = getTerminal().mouseMode != .off
-        super.dataReceived(slice: slice)
+        keeper.duringOutput { super.dataReceived(slice: slice) }
         allowMouseReporting = getTerminal().mouseMode != .off
-        endSelectionOnOtherLines()
-        selectedLines = []
         if allowMouseReporting { selection.selectNone() }
     }
 
-    private var linesUnderSelection: [BufferLine?] {
-        [selection.start, selection.end].map { getTerminal().bufferLine(atRow: $0.row) }
-    }
-
-    /// SwiftTerm moves a selection along with scrolling lines. End it when it
-    /// could not follow them, as after clearing the history. Look after every
-    /// scroll: later output could put other text between the same two lines.
-    private func endSelectionOnOtherLines() {
-        guard selection.active, !selectedLines.isEmpty else { return }
-        if !linesUnderSelection.elementsEqual(selectedLines, by: ===) { selection.selectNone() }
+    /// A message of Drum's own. It is output as well, as far as a selection goes.
+    func show(_ message: String) {
+        dataReceived(slice: Array(message.utf8)[...])
     }
 
     override func scrolled(source terminal: Terminal, yDisp: Int) {
         super.scrolled(source: terminal, yDisp: yDisp)
-        endSelectionOnOtherLines()
+        keeper.endIfItsLinesAreGone()
     }
 
     /// The other screen shows other text in the same place. SwiftTerm also calls
@@ -159,15 +149,22 @@ class AccessibleTerminalView: LocalProcessTerminalView {
         NSAccessibility.post(element: self, notification: .valueChanged)
         NSAccessibility.post(element: self, notification: .selectedTextChanged)
     }
+    override func copy(_ sender: Any) {
+        guard keeper.hasText, let text = keeper.text else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     /// SwiftTerm offers Copy for any selection, also one without text, as after
     /// a double-click on a comma or beside a line. That would empty the clipboard.
     override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
-        if item.action == #selector(copy(_:)), getSelection()?.isEmpty != false { return false }
+        if item.action == #selector(copy(_:)), !keeper.hasText { return false }
         return super.validateUserInterfaceItem(item)
     }
 
     override func selectionChanged(source: Terminal) {
         super.selectionChanged(source: source)
+        keeper.selectionChanged()
         if selection.active {
             selectionIsAlternate = source.isCurrentBufferAlternate
             // Select All reaches past the last line, where new ones would join it.

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0078E84327954FF5E2E1518C /* SelectionKeeper.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8AA17B44808FA877E741B80 /* SelectionKeeper.swift */; };
 		03F8E6BFE2377843B9115571 /* TerminalPointerMap.swift in Sources */ = {isa = PBXBuildFile; fileRef = B35DEAEBE9BFBD71A5144BDF /* TerminalPointerMap.swift */; };
 		0471A39F306F7FF901357058 /* AppearanceProfileDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7D5AE7F7AB056A56B02F1D1 /* AppearanceProfileDocument.swift */; };
 		0688C4FFB74219A1164B2B27 /* CapturePixels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78AB83158C4E0C5D1EBC2C96 /* CapturePixels.swift */; };
@@ -155,6 +156,7 @@
 		DB1C43E7C928ED4D70DA96E9 /* TerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
 		E4CA29FC8047D53A3AE400D6 /* CRT.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = CRT.metal; sourceTree = "<group>"; };
 		E7D5AE7F7AB056A56B02F1D1 /* AppearanceProfileDocument.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceProfileDocument.swift; sourceTree = "<group>"; };
+		E8AA17B44808FA877E741B80 /* SelectionKeeper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionKeeper.swift; sourceTree = "<group>"; };
 		E94CDB6AEA3ED1D91E8F8915 /* PerformanceRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PerformanceRecorder.swift; sourceTree = "<group>"; };
 		ECFF325C9146CFD21D30096A /* TerminalAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalAudio.swift; sourceTree = "<group>"; };
 		EFF6B158ADD605F81D92383B /* RootReducedMotionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootReducedMotionTests.swift; sourceTree = "<group>"; };
@@ -221,6 +223,7 @@
 				2F06DF22B4EBE6B9DB5555F6 /* DrumTerminalView.swift */,
 				36345830839631726F8A076C /* DrumTerminalView+Menu.swift */,
 				97FACE56781368683A16578A /* GlowOverlay.swift */,
+				E8AA17B44808FA877E741B80 /* SelectionKeeper.swift */,
 				1FABE50902531EBFDCB15FE9 /* TerminalAccessibilitySnapshot.swift */,
 				19F68692303E291295286F84 /* TerminalBitmapStore.swift */,
 				89C45E5949E719ACE37A77CD /* TerminalClipboardPolicy.swift */,
@@ -477,6 +480,7 @@
 				22D0C6DEA485D4BB681C3433 /* PowerOnTransition.swift in Sources */,
 				B647C55ABDF3BD562CD73C9D /* ProfileValidation.swift in Sources */,
 				82DBD2066DCB5D6CD4C44C2E /* RootView.swift in Sources */,
+				0078E84327954FF5E2E1518C /* SelectionKeeper.swift in Sources */,
 				9A6FB943B167EAFAC0AB1203 /* SettingsView.swift in Sources */,
 				A207CCB3E2457F5B43BF1A8C /* SoundPlayback.swift in Sources */,
 				537A0F7A2FB64D7646E1F880 /* SoundSettings.swift in Sources */,

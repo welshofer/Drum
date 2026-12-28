@@ -117,7 +117,7 @@ final class TerminalSession {
             launchFailures += 1
             launchError = "Unable to start the shell. Check available system resources."
             let retry = canRetryLaunch ? " Use Tube → Retry Shell (⌘⇧R)." : " Reopen Drum to try again."
-            view.feed(text: "\r\n[shell launch failed.\(retry)]\r\n")
+            view.show("\r\n[shell launch failed.\(retry)]\r\n")
         }
     }
 
@@ -134,7 +134,7 @@ final class TerminalSession {
         let files = FileManager.default
         let canRun = files.fileExists(atPath: login, isDirectory: &isFolder) && !isFolder.boolValue && files.isExecutableFile(atPath: login)
         let shell = canRun ? login : "/bin/zsh"
-        if !canRun { view.feed(text: "[\(login) is not a program that can run; using \(shell)]\r\n") }
+        if !canRun { view.show("[\(login) is not a program that can run; using \(shell)]\r\n") }
         view.startProcess(executable: shell,
                           args: ["-l"],
                           environment: Self.environment(shell: shell),
@@ -269,7 +269,7 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
             guard !Task.isCancelled, let self, !isShuttingDown else { return }
             restart = nil
             resetProgramModes()
-            view.feed(text: "\r\n\(notice)\u{1B}[0m\r\n")
+            view.show("\r\n\(notice)\u{1B}[0m\r\n")
             if restarting { startIfNeeded() }
         }
     }

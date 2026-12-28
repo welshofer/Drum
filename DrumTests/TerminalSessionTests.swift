@@ -362,6 +362,145 @@ struct TerminalSessionTests {
         #expect(view.selection.active)
     }
 
+    @Test func copyTakesWhatWasSelectedAndNotWhatReplacedIt() async throws {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        view.keeper.isMouseDown = { false }
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        func select() { view.selection.setSelection(start: Position(col: 4, row: 1), end: Position(col: 0, row: 0)) } // Backwards.
+        output("ALPHA one\r\nBETA two\r\n")
+        select()
+        output("\u{1B}[HBRAVO")
+        #expect(view.keeper.text == "ALPHA one\nBETA" && view.keeper.hasText)
+        // Nobody selected what the highlight covers now, so it goes by itself.
+        let deadline = ContinuousClock.now + .seconds(10)
+        while view.selection.active, .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!view.selection.active && view.keeper.text == nil)
+        // The same place again is a new selection.
+        select()
+        #expect(view.keeper.text == "BRAVO one\nBETA")
+        output("\u{1B}[HGAMMA")
+        // While a drag rests on the first row, SwiftTerm reports it again and again.
+        view.keeper.isMouseDown = { true }
+        view.selection.dragExtend(bufferPosition: Position(col: 0, row: 0))
+        output("\u{1B}[5H")
+        #expect(view.keeper.text == "BRAVO one\nBETA")
+        view.keeper.isMouseDown = { false }
+        // Selecting everything again is new, on either screen.
+        for screen in ["", "\u{1B}[?1049h"] {
+            output("\(screen)\u{1B}[H\u{1B}[2J")
+            for word in ["DELTA", "OMEGA"] {
+                output("\u{1B}[H\(word)")
+                view.selectAll()
+                output("\u{1B}[H.....")
+                #expect(view.keeper.text == word)
+            }
+        }
+        output("\u{1B}[?1049l")
+        // Beside a wide character is its other half, which has no text.
+        output("\u{1B}[H\u{1B}[2K界")
+        view.selection.setSelection(start: Position(col: 1, row: 0), end: Position(col: 5, row: 0))
+        #expect(view.keeper.text == "" && !view.keeper.hasText)
+        output("\rnew text")
+        #expect(view.keeper.text == "" && !view.keeper.hasText)
+    }
+
+    @Test func aProgramThatDrawsTheSameAgainKeepsTheSelection() {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        func select(_ row: Int = 0, to column: Int = 5) {
+            view.selection.setSelection(start: Position(col: 0, row: row), end: Position(col: column, row: row))
+        }
+        output("ALPHA one\r\nBETA two\r\n")
+        select()
+        // Programs erase a line first, and what they write can arrive in two parts.
+        output("\u{1B}[H\u{1B}[2K")
+        #expect(view.keeper.text == "ALPHA" && view.keeper.hasText && view.keeper.look(), "Gone, but maybe not for good")
+        output("\u{1B}[31mALPHA\u{1B}[m two")
+        #expect(!view.keeper.look() && view.getSelection() == "ALPHA")
+        // Each selection gets both looks.
+        output("\u{1B}[H\u{1B}[2K")
+        #expect(view.keeper.look())
+        select(1, to: 4)
+        output("\u{1B}[2H\u{1B}[2K")
+        #expect(view.keeper.look() && view.selection.active)
+        output("BETA")
+        #expect(!view.keeper.look() && view.getSelection() == "BETA")
+        // Text further right is not in the selection, and nor is the next line,
+        // even if the first one runs over into it.
+        let full = String(repeating: "X", count: view.getTerminal().cols)
+        for (text, end, more) in [("ALPHA", Position(col: 8, row: 0), "\u{1B}[1;11HX"), ("ALPHA", Position(col: 0, row: 1), "\r\nB"),
+                                  (full, Position(col: 0, row: 1), "B"), (full.dropLast() + " ", Position(col: 0, row: 1), "B")] {
+            output("\u{1B}[H\u{1B}[2J\(text)")
+            view.selection.selectNone()
+            view.selection.setSelection(start: Position(col: 0, row: 0), end: end)
+            output(more)
+            #expect(!view.keeper.look() && view.selection.active && view.keeper.text == text)
+        }
+        // A line break alone is nothing to copy, whatever is written beside it.
+        output("\u{1B}[H\u{1B}[2JA\r\nB")
+        view.selection.setSelection(start: Position(col: 1, row: 0), end: Position(col: 0, row: 1))
+        #expect(!view.keeper.hasText)
+        output("\u{1B}[1;2HX")
+        #expect(!view.keeper.hasText)
+        output("\u{1B}[H\u{1B}[2JALPHA")
+        // While a program holds back the picture, the old text is still on show.
+        select()
+        output("\u{1B}[?2026h\u{1B}[HBRAVO")
+        #expect(view.keeper.look() && view.keeper.look() && view.selection.active && view.keeper.text == "ALPHA")
+        output("\u{1B}[?2026l")
+        #expect(view.keeper.look() && view.selection.active)
+        #expect(!view.keeper.look() && !view.selection.active)
+    }
+
+    @Test func laterLinesNeverJoinTheSelection() {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        let terminal = view.getTerminal()
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        // Select All includes the empty lines below.
+        output("one\r\ntwo\r\n")
+        view.selectAll()
+        output("three\r\n")
+        #expect(view.keeper.text == "one\ntwo")
+        session.clearToStart()
+        output("prompt")
+        view.selectAll()
+        output("\r\nlater")
+        #expect(view.keeper.text == "prompt")
+        // Drum's own messages are output as well.
+        let history = "\u{1B}c" + String(repeating: "line\r\n", count: 600)
+        output(history + "\u{1B}[A")
+        view.selectAll()
+        let last = view.selection.end.row - 1
+        view.selection.setSelection(start: Position(col: 0, row: last), end: Position(col: 4, row: last + 1))
+        #expect(view.getSelection() == "line")
+        view.show("\r\n[message]\r\n")
+        #expect(view.keeper.text == "line")
+        // What was on the screen is gone, and the rest is in the history. Take
+        // nothing then, rather than something else.
+        output(history + "\u{1B}[H\u{1B}[J")
+        view.selectAll()
+        #expect(view.keeper.text?.hasSuffix("line\nline") == true)
+        output("new")
+        #expect(view.keeper.text == nil && !view.keeper.hasText && view.keeper.look() && !view.keeper.look() && !view.selection.active)
+        // A space at the end of a line that runs on is one between two words.
+        output(history + "\u{1B}[H\u{1B}[J" + String(repeating: "X", count: terminal.cols - 4) + "foo bar")
+        view.selectAll()
+        output("\u{1B}[1;\(terminal.cols)H\u{1B}[K")
+        #expect(view.getSelection()?.hasSuffix("Xfoobar") == true && view.keeper.text == nil)
+        // The line above the screen can lose its other half, which adds a line break.
+        output("\u{1B}c" + String(repeating: "X", count: terminal.cols) + "B" + String(repeating: "\r\n", count: terminal.rows - 1))
+        view.selection.setSelection(start: Position(col: terminal.cols - 1, row: 0), end: Position(col: 1, row: 1))
+        #expect(view.getSelection() == "XB")
+        output("\u{1B}[H\u{1B}[JB")
+        #expect(view.getSelection() == "X\nB" && view.keeper.text == nil)
+    }
+
     @Test func draggingOverTextKeepsItsStartWhileOutputArrives() throws {
         let session = TerminalSession { _, _ in }
         defer { session.shutdown() }
