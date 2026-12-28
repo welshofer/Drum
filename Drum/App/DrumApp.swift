@@ -51,9 +51,11 @@ struct DrumApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState()
+    private let dockBell = DockBell()
     private var quitArmed = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        state.audio.bellMissed = dockBell.show
         state.audio.setActive(NSApp.isActive)
         DrumBundle.prepareForLaunch()
         DrumBundle.armSnapshots(state: state)

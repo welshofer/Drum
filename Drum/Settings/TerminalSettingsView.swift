@@ -2,6 +2,7 @@ import SwiftUI
 
 struct TerminalSettingsView: View {
     @AppStorage(TerminalClipboardPolicy.writesAllowedKey) private var allowClipboardWrites = false
+    @AppStorage(DockBell.enabledKey) private var bellInDock = true
     @Environment(AppState.self) private var state
 
     var body: some View {
@@ -22,6 +23,13 @@ struct TerminalSettingsView: View {
                 Text("History")
             } footer: {
                 Text("More lines use more memory and make resizing the window slower. Choosing fewer removes the oldest lines.")
+            }
+            Section {
+                Toggle("Show bells in the Dock", isOn: $bellInDock)
+            } header: {
+                Text("Bell")
+            } footer: {
+                Text("When a program rings the bell while Drum is in the background, the Dock icon bounces once and keeps a badge until you return.")
             }
             Section {
                 Toggle("Allow programs to write to the clipboard", isOn: $allowClipboardWrites)

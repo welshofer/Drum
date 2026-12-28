@@ -56,6 +56,35 @@ struct TerminalAudioTests {
         #expect(playback.events.filter { $0.sound == .bell }.count == bells)
     }
 
+    @Test func aBellInTheBackgroundShowsInTheDockUntilDrumIsBack() throws {
+        let suite = "drum.dock.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var bounces = 0
+        var badges: [String?] = []
+        let dock = DockBell(defaults: defaults, bounce: { bounces += 1 }, setBadge: { badges.append($0) })
+        let audio = TerminalAudio(playback: RecordingPlayback(), previewPlayback: RecordingPlayback())
+        audio.bellMissed = dock.show
+        audio.setActive(true)
+        audio.setPoweredOn(true)
+        audio.ringBell()
+        #expect(bounces == 0 && badges.isEmpty, "You are looking at Drum")
+        audio.setActive(false)
+        for _ in 0..<1_000 { audio.ringBell() }
+        #expect(bounces == 1 && badges == ["•"], "A flood of bells is one sign")
+        audio.setActive(true)
+        #expect(bounces == 1 && badges == ["•", nil])
+        audio.setActive(false)
+        audio.ringBell()
+        #expect(bounces == 2 && badges.last == "•", "Each absence counts anew")
+        audio.setActive(true)
+        defaults.set(false, forKey: DockBell.enabledKey)
+        audio.setActive(false)
+        audio.ringBell()
+        audio.setActive(true)
+        #expect(bounces == 2 && badges.last == .some(nil))
+    }
+
     @Test func previewIsFiniteAndDoesNotEnableSounds() async throws {
         let playback = RecordingPlayback()
         let preview = RecordingPlayback()

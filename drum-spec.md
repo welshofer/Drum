@@ -55,6 +55,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Smallest window:** 480 × 160 points, 40 columns by 5 rows at the default font size. A narrower window would wrap the history until it no longer fits in the scrollback.
 
+**Bell in the background:** the Dock icon bounces once and keeps a badge until Drum is active again. The Terminal settings can turn this off.
+
 **Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
 
 ## 3. Window
