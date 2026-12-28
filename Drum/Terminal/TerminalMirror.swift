@@ -92,8 +92,15 @@ final class TerminalMirror {
             let flipped = CGRect(x: frame.minX, y: view.bounds.height - frame.maxY,
                                  width: frame.width, height: frame.height)
             let blinking = view.hasFocus && view.cursorBlinks
+            // A moving cursor stays visible: show it now and restart its blink.
+            // Its width alone can change with the character under it.
+            let moved = caret?.rect.origin != flipped.origin
+            if moved {
+                blink?.cancel()
+                blink = nil
+            }
             next = Caret(rect: flipped, style: view.cursorStyle, focused: view.hasFocus,
-                         blinks: view.cursorBlinks, on: blinking ? caret?.on ?? true : true,
+                         blinks: view.cursorBlinks, on: blinking && !moved ? caret?.on ?? true : true,
                          blockImage: blockImage(from: view, frame: frame))
         }
         if caret != next { caret = next }

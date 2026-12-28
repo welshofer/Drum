@@ -339,6 +339,67 @@ struct TerminalRenderingTests {
         #expect(restored)
     }
 
+    @Test func movingCursorShowsAtOnceAndThenKeepsBlinking() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        window.contentView = view
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(view)
+        view.hasFocus = true
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        view.feed(text: "text")
+        func blinksOff() async throws -> Bool {
+            // The app's own window can take the focus while it opens.
+            if !view.hasFocus {
+                window.makeKeyAndOrderFront(nil)
+                window.makeFirstResponder(view)
+                view.hasFocus = true
+                session.mirror.updateCaret(from: view)
+            }
+            return session.mirror.caret?.on == false
+        }
+        func waitUntilOff() async throws {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while try await !blinksOff(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(session.mirror.caret?.on == false, "An idle cursor blinks off")
+        }
+        for _ in 0..<3 {
+            try await waitUntilOff()
+            let before = try #require(session.mirror.caret)
+            // Well into the dark phase, so the old rhythm would end soon.
+            try await Task.sleep(for: TerminalMirror.blinkHalfPeriod * 6 / 10)
+            view.feed(text: "\u{1B}[C")
+            #expect(try await waitUntil { session.mirror.caret?.rect != before.rect })
+            let moved = ContinuousClock.now
+            #expect(session.mirror.caret?.on == true, "A cursor that just moved must be visible")
+            try await Task.sleep(for: TerminalMirror.blinkHalfPeriod / 2)
+            // On a busy machine the sleep can outlast the new phase as well.
+            if ContinuousClock.now - moved < TerminalMirror.blinkHalfPeriod * 3 / 4 {
+                #expect(session.mirror.caret?.on == true, "The old rhythm must not hide it early")
+            }
+        }
+        // The character under a parked cursor changes its width, not its place.
+        let narrow = try #require(session.mirror.caret)
+        view.feed(text: "\r\n\u{1B}[5 q界A\r")
+        #expect(try await waitUntil {
+            guard let caret = session.mirror.caret else { return false }
+            return caret.style == .blinkBar && caret.rect.width > narrow.rect.width
+        })
+        try await waitUntilOff()
+        let wide = try #require(session.mirror.caret)
+        view.feed(text: "\u{1B}[2P")
+        #expect(try await waitUntil { session.mirror.caret?.rect.width != wide.rect.width })
+        #expect(session.mirror.caret?.rect.origin == wide.rect.origin && session.mirror.caret?.on == false)
+    }
+
     @Test func nativeModePreservesTerminalAndSelectionAndResumesFreshMirror() async throws {
         let session = TerminalSession()
         let view = session.view
