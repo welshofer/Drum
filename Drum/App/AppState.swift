@@ -53,6 +53,14 @@ final class AppState {
             terminal.view.optionSendsMeta = optionAsMeta
         }
     }
+    /// Lines kept above the screen.
+    var scrollback: Int {
+        didSet {
+            store.save(scrollback, for: .scrollback)
+            terminal.view.scrollback = scrollback
+        }
+    }
+    static let scrollbackChoices = [500, 1_000, 5_000, 10_000]
     private(set) var userProfiles: [AppearanceProfile] { didSet { store.save(userProfiles, for: .profiles) } }
 
     var sound: SoundSettings {
@@ -86,7 +94,10 @@ final class AppState {
         self.font = font
         fontSize = font.normalizedSize(store.load(Double.self, for: .fontSize) ?? font.defaultSize)
         optionAsMeta = store.load(Bool.self, for: .optionAsMeta) ?? true
+        let lines = store.load(Int.self, for: .scrollback) ?? Self.scrollbackChoices[0]
+        scrollback = Self.scrollbackChoices.contains(lines) ? lines : Self.scrollbackChoices[0]
         store.save(fontSize, for: .fontSize)
+        terminal.view.scrollback = scrollback
         terminal.view.optionSendsMeta = optionAsMeta
         audio.configure(sound)
         terminal.view.soundEvents = audio
@@ -178,7 +189,7 @@ final class AppState {
 struct SettingsStore {
     /// Keep this key stable when adding fields (CRTSettings supplies defaults).
     /// Tuning changes need a selective migration, preserving colour and edits.
-    enum Key: String { case crt = "crt.v3", preset, font, fontSize, optionAsMeta, sound = "sound.v1", profiles = "profiles.v1" }
+    enum Key: String { case crt = "crt.v3", preset, font, fontSize, optionAsMeta, scrollback, sound = "sound.v1", profiles = "profiles.v1" }
 
     let defaults: UserDefaults
 

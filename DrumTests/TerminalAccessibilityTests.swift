@@ -92,7 +92,7 @@ struct TerminalAccessibilityTests {
                       "\u{1B}[2;6r", "\u{1B}[r", "\u{1B}M", "\t", "\u{8}\u{8}", "\u{1B}[8X", String(repeating: "wrap ", count: 40)]
         for lines in [20, 60, 500] {
             let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 420, height: 160))
-            view.changeScrollback(lines)
+            view.scrollback = lines
             let terminal = view.getTerminal()
             let texts = TerminalLineTexts()
             for step in 0..<400 {

@@ -51,6 +51,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Selecting during output:** a selection stays on its text while a program keeps printing, and follows it into the scrollback. It ends when its lines are dropped, cleared or pushed down by a scroll region above them, when the window changes its number of rows or columns, or when a program that reads the mouse prints.
 
+**Scrollback:** 500 lines by default. The Terminal settings offer up to 10,000; a change persists and applies to the running terminal at once, or as soon as a full-screen program gives the normal screen back. A shorter length drops the oldest lines and ends the selection.
+
 **Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
 
 ## 3. Window

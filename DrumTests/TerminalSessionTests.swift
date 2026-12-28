@@ -359,6 +359,65 @@ struct TerminalSessionTests {
         #expect(view.selection.getSelectedText() == "one\ntwo")
     }
 
+    @Test func scrollbackLengthAppliesAtOnceAndIsRemembered() throws {
+        let suite = "drum.scrollback.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        defer { state.terminal.shutdown() }
+        let view = state.terminal.view
+        let terminal = view.getTerminal()
+        func lines() -> [Substring] {
+            String(decoding: terminal.getBufferAsData(), as: UTF8.self).split(separator: "\n")
+        }
+        #expect(state.scrollback == 500, "The default stays as it was")
+        for line in 0..<900 { view.feed(text: "line \(line)\r\n") }
+        #expect(!lines().contains("line 100") && lines().last == "line 899")
+        state.scrollback = 1_000
+        for line in 900..<1_300 { view.feed(text: "line \(line)\r\n") }
+        #expect(lines().contains("line 420"), "Nothing was dropped on the way to the longer length")
+        view.feed(text: "\u{1B}[3;2H\u{1B}7\u{1B}[20;1H")
+        view.selection.setSelection(start: Position(col: 0, row: 0), end: Position(col: 4, row: 0))
+        state.scrollback = 500
+        #expect(!lines().contains("line 420") && lines().last == "line 1299")
+        #expect(!view.selection.active, "It would now cover other text")
+        view.feed(text: "\u{1B}8")
+        #expect(terminal.buffer.x == 1 && terminal.buffer.y == 2, "The program's saved cursor stays")
+        state.scrollback = 5_000
+        for (saved, used) in [(nil, 5_000), (-3, 500), (1_000_000_000, 500)] as [(Int?, Int)] {
+            if let saved { SettingsStore(defaults: defaults).save(saved, for: .scrollback) }
+            let relaunched = AppState(defaults: defaults)
+            #expect(relaunched.scrollback == used && relaunched.terminal.view.getTerminal().options.scrollback == used)
+            relaunched.terminal.shutdown()
+        }
+    }
+
+    @Test func aShorterScrollbackWaitsForAFullScreenProgram() {
+        let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 600, height: 300))
+        let terminal = view.getTerminal()
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        view.scrollback = 1_000
+        output((0..<1_200).map { "line \($0)\r\n" }.joined() + "\u{1B}[8;5H\u{1B}[?1049h")
+        view.scrollback = 500
+        output("full screen")
+        #expect(terminal.options.scrollback == 1_000, "The history is out of sight, with the cursor it will get back")
+        output("\u{1B}[?1049l")
+        #expect(terminal.buffer.x == 4 && terminal.buffer.y == 7)
+        #expect(terminal.options.scrollback == 500 && terminal.bufferLine(atRow: 500 + terminal.rows) == nil)
+        // A longer one is there before the program prints its next line.
+        output("\u{1B}[99;1H")
+        let oldest = terminal.bufferLine(atRow: 0)
+        output("\u{1B}[?1049h")
+        view.scrollback = 1_000
+        output("\u{1B}[?1049l\r\n\r\n")
+        #expect(terminal.bufferLine(atRow: 0) === oldest)
+        // Drum itself leaves the alternate screen when a program died in it.
+        output("\u{1B}[?1049h")
+        view.scrollback = 500
+        view.feed(text: "\u{1B}[?1049l")
+        #expect(terminal.options.scrollback == 500 && terminal.bufferLine(atRow: 500 + terminal.rows) == nil)
+    }
+
     @Test func quitCancelsPendingRestartAndRejectsFurtherLaunches() async throws {
         var attempts = 0
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in attempts += 1 }

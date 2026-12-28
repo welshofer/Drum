@@ -96,6 +96,23 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     override func bufferActivated(source: Terminal) {
         super.bufferActivated(source: source)
         if selection?.active == true, source.isCurrentBufferAlternate != selectionIsAlternate { selection.selectNone() }
+        applyScrollback(to: source)
+    }
+
+    /// Lines to keep above the screen.
+    var scrollback = 500 { didSet { applyScrollback(to: getTerminal()) } }
+
+    /// Dropping the oldest lines moves the others up. A selection would end up
+    /// on other text. SwiftTerm also moves the cursor that a program saved,
+    /// though that is a place on the screen. A full-screen program saves one for
+    /// the normal screen, out of reach here, so wait until it is back.
+    private func applyScrollback(to terminal: Terminal) {
+        let current = terminal.options.scrollback
+        guard scrollback != current, !terminal.isCurrentBufferAlternate else { return }
+        let savedRow = terminal.buffer.savedY
+        if scrollback < current { selection.selectNone() }
+        changeScrollback(scrollback)
+        terminal.buffer.savedY = savedRow
     }
 
     override func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {

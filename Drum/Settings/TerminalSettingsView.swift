@@ -15,6 +15,15 @@ struct TerminalSettingsView: View {
                 Text("Meta shortcuts work in shells and editors such as Emacs. Turn this off to type the characters your keyboard layout puts on Option, such as brackets or @. Option with the arrow keys or Delete works either way.")
             }
             Section {
+                Picker("Scrollback", selection: $state.scrollback) {
+                    ForEach(AppState.scrollbackChoices, id: \.self) { Text("\($0) lines") }
+                }
+            } header: {
+                Text("History")
+            } footer: {
+                Text("More lines use more memory and make resizing the window slower. Choosing fewer removes the oldest lines.")
+            }
+            Section {
                 Toggle("Allow programs to write to the clipboard", isOn: $allowClipboardWrites)
             } header: {
                 Text("Clipboard")
