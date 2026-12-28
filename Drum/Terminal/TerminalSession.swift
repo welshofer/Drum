@@ -85,8 +85,23 @@ final class TerminalSession {
         env["SHELL"] = shell
         env["TERM_PROGRAM"] = "Drum"
         env["TERM_PROGRAM_VERSION"] = "0.1.0"
-        if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }
+        if env["LANG"] == nil { env["LANG"] = languageSetting(for: Locale.preferredLanguages.first ?? "", region: Locale.current.region?.identifier) }
         return env.map { "\($0.key)=\($0.value)" }
+    }
+
+    /// The first language in System Settings, if the system has a locale for
+    /// it. An app opened from the Finder gets no `LANG`.
+    static func languageSetting(for language: String, region: String?) -> String {
+        let components = Locale.Language.Components(identifier: language)
+        guard let code = components.languageCode?.identifier, let region = components.region?.identifier ?? region else { return "en_US.UTF-8" }
+        // Serbian comes in two scripts, and the plain locale is the Cyrillic one.
+        for script in components.script == .latin ? ["@latin", ""] : [""] {
+            let name = "\(code)_\(region).UTF-8\(script)"
+            guard let locale = newlocale(LC_CTYPE_MASK, name, nil) else { continue }
+            freelocale(locale)
+            return name
+        }
+        return "en_US.UTF-8"
     }
 
     func startIfNeeded() {

@@ -559,6 +559,18 @@ struct TerminalSessionTests {
         #expect(try menu(.rightMouseDown) != nil)
     }
 
+    @Test(arguments: [("de-DE", "de_DE.UTF-8"), ("pt-BR", "pt_BR.UTF-8"), ("zh-Hans-CN", "zh_CN.UTF-8"), ("en-GB", "en_GB.UTF-8"),
+                      ("sr-Latn-RS", "sr_RS.UTF-8@latin"), ("sr-Cyrl-RS", "sr_RS.UTF-8"), ("es-Latn-ES", "es_ES.UTF-8"),
+                      ("en-DE", "en_US.UTF-8"), ("tlh", "en_US.UTF-8"), ("", "en_US.UTF-8")])
+    func programsUseTheMacsLanguageWhenTheSystemHasIt(language: String, expected: String) {
+        #expect(TerminalSession.languageSetting(for: language, region: nil) == expected)
+    }
+
+    @Test func aLanguageWithoutARegionUsesTheMacsRegion() {
+        #expect(TerminalSession.languageSetting(for: "fr", region: "CA") == "fr_CA.UTF-8")
+        #expect(TerminalSession.languageSetting(for: "fr-FR", region: "CA") == "fr_FR.UTF-8")
+    }
+
     @Test func quitCancelsPendingRestartAndRejectsFurtherLaunches() async throws {
         var attempts = 0
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in attempts += 1 }
