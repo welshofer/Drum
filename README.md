@@ -81,6 +81,7 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 | --- | --- |
 | ⌘+ / ⌘− | Increase / decrease font size |
 | ⌘0 | Reset the selected font to its recommended size |
+| ⌘K | Clear the history and the screen above the line you are typing |
 | ⌘R | Power cycle the picture while the shell keeps running |
 | ⌘⇧R | Retry a failed shell launch, when available |
 

@@ -142,6 +142,42 @@ final class TerminalSession {
 
     isolated deinit { restart?.cancel(); cleanup?.cancel() }
 
+    /// Drops the history and the screen above the line being typed, which moves
+    /// to the top. The program is not told: shells find their line by where the
+    /// cursor is in it, not by where it is on the screen. Nothing is fed to the
+    /// parser either. It would obey a program's margins, and could be in the
+    /// middle of a sequence that is still arriving.
+    func clearToStart() {
+        let terminal = view.getTerminal()
+        let buffer = terminal.buffer
+        guard !terminal.isCurrentBufferAlternate else { return }
+        view.clearSearch() // And the selection.
+        view.scroll(toPosition: 1)
+        var lines: [BufferLine] = []
+        while let line = terminal.bufferLine(atRow: lines.count) { lines.append(line) }
+        let screen = lines.count - terminal.rows
+        // A line that wraps is one line to the shell, even if it began in the history.
+        var start = min(screen + buffer.y, lines.count - 1)
+        while start > 0, lines[start].isWrapped { start -= 1 }
+        // Scroll the rows above it into the history, whatever part of the screen
+        // the program has set aside.
+        let above = max(start - screen, 0)
+        let (savedRow, scrollback) = (buffer.savedY, terminal.options.scrollback)
+        // With room for all of them, SwiftTerm adds new rows at the bottom. It
+        // would otherwise reuse old ones, which keep their double width.
+        terminal.changeScrollback(screen + above)
+        let (top, bottom, left, right) = (buffer.scrollTop, buffer.scrollBottom, buffer.marginLeft, buffer.marginRight)
+        (buffer.scrollTop, buffer.scrollBottom, buffer.marginLeft, buffer.marginRight) = (0, terminal.rows - 1, 0, terminal.cols - 1)
+        for _ in 0..<above { terminal.scroll() }
+        (buffer.scrollTop, buffer.scrollBottom, buffer.marginLeft, buffer.marginRight) = (top, bottom, left, right)
+        // A shorter history drops its oldest lines. SwiftTerm then also moves the
+        // cursor that the program saved, though that is a place on the screen.
+        terminal.changeScrollback(max(screen - start, 0))
+        buffer.y -= above
+        buffer.savedY = max(savedRow - above, 0)
+        view.changeScrollback(scrollback)
+    }
+
     // MARK: Change tracking (glow)
 
     func setCRTEnabled(_ enabled: Bool) {

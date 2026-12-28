@@ -20,6 +20,8 @@ struct DrumApp: App {
             CommandGroup(after: .pasteboard) {
                 Toggle("Use Option as Meta Key", isOn: Bindable(delegate.state).optionAsMeta)
                     .keyboardShortcut("o", modifiers: [.option, .command])
+                Button("Clear to Start") { delegate.state.terminal.clearToStart() }
+                    .keyboardShortcut("k", modifiers: .command)
             }
             CommandGroup(after: .toolbar) {
                 Button("Increase Font Size") { delegate.state.zoomFont(by: 1) }

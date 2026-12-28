@@ -442,6 +442,96 @@ struct TerminalSessionTests {
         #expect(terminal.options.scrollback == 500 && terminal.bufferLine(atRow: 500 + terminal.rows) == nil)
     }
 
+    @Test func clearToStartKeepsOnlyTheLineBeingTyped() throws {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        let terminal = view.getTerminal()
+        let input = SentKeys()
+        view.terminalDelegate = input
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        func text() -> String {
+            String(decoding: terminal.getBufferAsData(), as: UTF8.self).trimmingCharacters(in: .newlines)
+        }
+        let history = (0..<700).map { "line \($0)\r\n" }.joined()
+        // The cursor saved one row further down stays on its text.
+        output(history + "% typing\r\nbelow\u{1B}7\u{1B}[A\u{1B}[3D")
+        view.selection.setSelection(start: Position(col: 0, row: 400), end: Position(col: 4, row: 400))
+        let column = terminal.buffer.x
+        for _ in 0..<2 {
+            session.clearToStart()
+            #expect(text() == "% typing\nbelow" && terminal.buffer.y == 0 && terminal.buffer.x == column)
+            #expect(!view.canScroll && !view.selection.active && terminal.options.scrollback == 500)
+        }
+        output("\u{1B}8")
+        #expect(terminal.buffer.y == 1 && terminal.buffer.x == 5)
+        // A full line wraps with the next character, not before.
+        output("\r\nabove\r\n" + String(repeating: "a", count: terminal.cols))
+        session.clearToStart()
+        output("b")
+        #expect(text() == String(repeating: "a", count: terminal.cols) + "\nb" && terminal.buffer.y == 1)
+        // One that wraps is one line to the shell, even if it began in the history.
+        let long = "%" + String(repeating: "word", count: terminal.cols * (terminal.rows + 3) / 4)
+        output("\r\n" + history + long)
+        session.clearToStart()
+        #expect(view.canScroll && text().replacingOccurrences(of: "\n", with: "") == long)
+        // Output is followed again, even after scrolling up.
+        output("\r\n" + history + "% ")
+        view.scroll(toPosition: 0)
+        session.clearToStart()
+        output(history)
+        #expect(view.scrollPosition == 1)
+        #expect(input.bytes.isEmpty, "The program is not involved")
+    }
+
+    @Test func clearToStartWorksWhateverAProgramHasLeftHalfDone() {
+        for state in ["\u{1B}[2;5r\u{1B}[?6h\u{1B}[2;1H", "\u{1B}[?69h\u{1B}[3;9s\u{1B}[4;1H", "\u{1B}[4h\u{1B}[4;1H"] {
+            let session = TerminalSession { _, _ in }
+            defer { session.shutdown() }
+            let terminal = session.view.getTerminal()
+            let input = SentKeys()
+            session.view.terminalDelegate = input
+            func output(_ text: String) { session.view.dataReceived(slice: Array(text.utf8)[...]) }
+            output("one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nsix" + state)
+            let kept = terminal.bufferLine(atRow: terminal.buffer.y)?.translateToString(trimRight: true)
+            let before = [terminal.buffer.scrollTop, terminal.buffer.scrollBottom, terminal.buffer.marginLeft, terminal.buffer.marginRight]
+            output("\u{1B}]10;?") // A question whose end has not arrived yet.
+            session.clearToStart()
+            #expect(terminal.bufferLine(atRow: 0)?.translateToString(trimRight: true) == kept && terminal.buffer.y == 0)
+            let region = terminal.buffer
+            #expect([region.scrollTop, region.scrollBottom, region.marginLeft, region.marginRight] == before)
+            #expect(input.bytes.isEmpty, "Clearing must not answer it")
+        }
+    }
+
+    @Test func clearToStartMovesWholeLines() throws {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let terminal = session.view.getTerminal()
+        session.view.feed(text: "old\r\n\u{1B}#6wide heading\r\n\u{1B}#5prompt")
+        let prompt = try #require(terminal.bufferLine(atRow: 2))
+        session.clearToStart()
+        // The same line object keeps what belongs to it: size, images, prompt marks.
+        #expect(terminal.bufferLine(atRow: 0) === prompt)
+        #expect((1..<terminal.rows).allSatisfy { terminal.bufferLine(atRow: $0)?.hasAnyContent() == false })
+        #expect(terminal.bufferLine(atRow: terminal.rows) == nil)
+        // With a full history too, none of the old rows comes back as an empty one.
+        session.view.feed(text: "\r\n\u{1B}#6wide" + String(repeating: "\r\nline", count: 700))
+        let old = (0..<500 + terminal.rows - 1).compactMap { terminal.bufferLine(atRow: $0) }
+        session.clearToStart()
+        #expect((0..<terminal.rows).allSatisfy { row in !old.contains { $0 === terminal.bufferLine(atRow: row) } })
+    }
+
+    @Test func clearToStartLeavesAFullScreenProgramAlone() {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        session.view.feed(text: "before\r\nprompt\u{1B}[?1049hfull screen")
+        session.clearToStart()
+        #expect(String(decoding: session.view.getTerminal().getBufferAsData(), as: UTF8.self).contains("full screen"))
+        session.view.feed(text: "\u{1B}[?1049l")
+        #expect(String(decoding: session.view.getTerminal().getBufferAsData(), as: UTF8.self).hasPrefix("before\nprompt"))
+    }
+
     @Test func quitCancelsPendingRestartAndRejectsFurtherLaunches() async throws {
         var attempts = 0
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in attempts += 1 }
