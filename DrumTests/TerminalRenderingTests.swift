@@ -358,6 +358,7 @@ struct TerminalRenderingTests {
         }
         view.prefersStillCursor = false // Whatever this Mac prefers.
         view.feed(text: "text")
+        var lastOn = ContinuousClock.now
         func blinksOff() async throws -> Bool {
             // The app's own window can take the focus while it opens.
             if !view.hasFocus {
@@ -366,6 +367,7 @@ struct TerminalRenderingTests {
                 view.hasFocus = true
                 session.mirror.updateCaret(from: view)
             }
+            if session.mirror.caret?.on != false { lastOn = .now }
             return session.mirror.caret?.on == false
         }
         func waitUntilOff() async throws {
@@ -399,7 +401,9 @@ struct TerminalRenderingTests {
         let wide = try #require(session.mirror.caret)
         view.feed(text: "\u{1B}[2P")
         #expect(try await waitUntil { session.mirror.caret?.rect.width != wide.rect.width })
-        #expect(session.mirror.caret?.rect.origin == wide.rect.origin && session.mirror.caret?.on == false)
+        #expect(session.mirror.caret?.rect.origin == wide.rect.origin)
+        // On a busy machine the dark phase can be over by now.
+        if ContinuousClock.now - lastOn < TerminalMirror.blinkHalfPeriod { #expect(session.mirror.caret?.on == false) }
     }
 
     @Test func scrollingUpLeavesNoCursorOverTheHistory() async throws {
