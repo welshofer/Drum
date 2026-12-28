@@ -26,6 +26,21 @@ struct TerminalZoomTests {
         #expect(state.fontSize == state.font.defaultSize)
     }
 
+    @Test func sliderLandsOnWholePointsWithoutRoundingSavedSizes() {
+        let suite = "drum.zoom.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        SettingsStore(defaults: defaults).save(23.5, for: .fontSize)
+        let state = AppState(defaults: defaults)
+        defer { state.terminal.shutdown() }
+        #expect(state.fontSize == 23.5 && state.sliderFontSize == 23.5, "A saved size is shown as it is")
+        for (position, size) in [(15.6, 16.0), (15.4, 15), (8, 8), (48, 48)] {
+            state.sliderFontSize = position
+            #expect(state.fontSize == size)
+            #expect(SettingsStore(defaults: defaults).load(Double.self, for: .fontSize) == size)
+        }
+    }
+
     @Test func zoomAndProfileApplicationKeepPTYBufferAndTerminalModes() async throws {
         let suite = "drum.zoom.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

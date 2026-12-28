@@ -62,7 +62,7 @@ private struct AppearanceSettingsView: View {
                         Text(font.title).tag(font)
                     }
                 }
-                LabeledSlider("Size", value: $state.fontSize, in: 8...48, format: "%.0f pt")
+                LabeledSlider("Size", value: $state.sliderFontSize, in: 8...48, format: "%g pt")
             }
         }
         .formStyle(.grouped)

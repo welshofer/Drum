@@ -118,6 +118,16 @@ final class AppState {
         fontSize = font.defaultSize
     }
 
+    /// Whole points only: bitmap faces need them, and each new size resizes the
+    /// shell.
+    var sliderFontSize: Double {
+        get { fontSize }
+        set {
+            let size = newValue.rounded()
+            if size != fontSize { fontSize = size }
+        }
+    }
+
     func zoomFont(by points: Double) {
         guard points.isFinite else { return }
         fontSize = min(max(font.normalizedSize(fontSize) + points, 8), 48)
