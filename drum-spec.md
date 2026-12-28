@@ -47,6 +47,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Colours:** foreground follows the phosphor; background is black. Monochrome remains the default: ANSI colours map to phosphor brightness steps, and the CRT mask converts arbitrary input colours, including true-colour escapes, into the selected phosphor. Preserve Colours uses SwiftTerm's ANSI hues and retains RGB through bloom and mask. Both modes keep scanlines, grille, vignette, brightness and curvature. Clamp colour components before integer palette conversion. Colour-only changes must preserve selection and terminal state.
 
+**Option key:** Option sends Meta by default. Edit → Use Option as Meta Key (⌥⌘O) or the Terminal settings turn that off, so Option types the keyboard layout's own characters. Keys that type nothing, such as arrows, Delete and Return, act as Meta either way. The choice persists and applies to the running terminal.
+
 **Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
 
 ## 3. Window

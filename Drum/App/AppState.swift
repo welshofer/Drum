@@ -45,6 +45,14 @@ final class AppState {
     var preset: PhosphorPreset { didSet { store.save(preset, for: .preset) } }
     var font: TerminalFontChoice { didSet { store.save(font, for: .font) } }
     var fontSize: Double { didSet { store.save(fontSize, for: .fontSize) } }
+    /// Off, Option types the layout's own characters: many layouts put
+    /// brackets, braces, pipe and @ there.
+    var optionAsMeta: Bool {
+        didSet {
+            store.save(optionAsMeta, for: .optionAsMeta)
+            terminal.view.optionSendsMeta = optionAsMeta
+        }
+    }
     private(set) var userProfiles: [AppearanceProfile] { didSet { store.save(userProfiles, for: .profiles) } }
 
     var sound: SoundSettings {
@@ -77,7 +85,9 @@ final class AppState {
         let font = store.load(TerminalFontChoice.self, for: .font) ?? .glassTTY
         self.font = font
         fontSize = font.normalizedSize(store.load(Double.self, for: .fontSize) ?? font.defaultSize)
+        optionAsMeta = store.load(Bool.self, for: .optionAsMeta) ?? true
         store.save(fontSize, for: .fontSize)
+        terminal.view.optionSendsMeta = optionAsMeta
         audio.configure(sound)
         terminal.view.soundEvents = audio
         terminal.view.keyClicksEnabled = sound.keyClick.enabled && sound.gain(for: .keyClick) > 0
@@ -158,7 +168,7 @@ final class AppState {
 struct SettingsStore {
     /// Keep this key stable when adding fields (CRTSettings supplies defaults).
     /// Tuning changes need a selective migration, preserving colour and edits.
-    enum Key: String { case crt = "crt.v3", preset, font, fontSize, sound = "sound.v1", profiles = "profiles.v1" }
+    enum Key: String { case crt = "crt.v3", preset, font, fontSize, optionAsMeta, sound = "sound.v1", profiles = "profiles.v1" }
 
     let defaults: UserDefaults
 

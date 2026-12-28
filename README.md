@@ -86,6 +86,8 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 
 Font size stays within 8–48 pt. Font changes reflow text and clear its selection while preserving the running process and terminal modes. Reduce Motion pauses sync wobble.
 
+If your keyboard layout puts characters such as `[`, `]` or `@` on Option, turn off **Edit → Use Option as Meta Key** (⌥⌘O).
+
 Drum runs real shell commands with your user account's normal permissions. It is not sandboxed. Terminal-origin clipboard access is disabled by default; see the Terminal settings before opting in.
 
 ## Development

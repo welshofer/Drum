@@ -15,3 +15,19 @@ extension SwiftTerm.TerminalView {
         needsDisplay = true
     }
 }
+
+extension DrumTerminalView {
+    var cursorBlinks: Bool {
+        switch cursorStyle {
+        case .blinkBlock, .blinkUnderline, .blinkBar: true
+        default: false
+        }
+    }
+
+    /// Height of one text row in points, derived from public API only.
+    var rowHeight: CGFloat {
+        let rows = getTerminal().rows
+        guard rows > 0 else { return 0 }
+        return getOptimalFrameSize().height / CGFloat(rows)
+    }
+}

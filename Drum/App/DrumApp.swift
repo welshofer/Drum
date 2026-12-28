@@ -17,6 +17,10 @@ struct DrumApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .pasteboard) {
+                Toggle("Use Option as Meta Key", isOn: Bindable(delegate.state).optionAsMeta)
+                    .keyboardShortcut("o", modifiers: [.option, .command])
+            }
             CommandGroup(after: .toolbar) {
                 Button("Increase Font Size") { delegate.state.zoomFont(by: 1) }
                     .keyboardShortcut("+", modifiers: .command)

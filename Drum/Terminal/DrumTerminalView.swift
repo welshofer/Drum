@@ -8,10 +8,13 @@ import os
 final class DrumTerminalView: AccessibleTerminalView {
     private static let signposter = OSSignposter(subsystem: "com.welshofer.Drum", category: "Rendering")
     weak var session: TerminalSession?
-    var keyClicksEnabled = false {
-        didSet { if keyClicksEnabled != oldValue { updateKeyMonitor() } }
-    }
+    var keyClicksEnabled = false
+    /// Off, Option types the layout's characters. Keys that type nothing act as
+    /// Meta either way: SwiftTerm would otherwise drop ⌥← and ⌥⌫.
+    var optionSendsMeta = true { didSet { optionAsMetaKey = optionSendsMeta } }
+    private var pressedAsMeta: [UInt16: Bool] = [:]
     private var keyMonitor: Any?
+    var addKeyMonitor: (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any? = NSEvent.addLocalMonitorForEvents
     weak var soundEvents: (any TerminalSoundEvents)?
     weak var timingObserver: (any TerminalTimingObserver)?
     private(set) var cursorShown = true
@@ -61,15 +64,30 @@ final class DrumTerminalView: AccessibleTerminalView {
     }
 
     /// SwiftTerm's keyDown is not open. A local monitor observes, but never
-    /// consumes or changes, physical key events. It is absent while disabled.
+    /// consumes or changes, physical key events.
     private func updateKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
-        guard keyClicksEnabled, window != nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.noteKeyDown(event)
+        guard window != nil else { return }
+        keyMonitor = addKeyMonitor([.keyDown, .keyUp]) { [weak self] event in
+            self?.applyOptionSetting(to: event)
+            if event.type == .keyDown { self?.noteKeyDown(event) }
             return event
         }
+    }
+
+    /// SwiftTerm has one flag for all keys, and a hidden shortcut that flips
+    /// it. Set it for each key. A release follows its press, whatever else has
+    /// changed in between.
+    private func applyOptionSetting(to event: NSEvent) {
+        guard let window, event.window === window, window.firstResponder === self else { return }
+        guard event.type == .keyDown else {
+            return optionAsMetaKey = pressedAsMeta.removeValue(forKey: event.keyCode) ?? optionSendsMeta
+        }
+        let kind = event.charactersIgnoringModifiers?.unicodeScalars.first?.properties.generalCategory
+        let typesNothing = kind == .control || kind == .privateUse || event.modifierFlags.contains(.control)
+        optionAsMetaKey = optionSendsMeta || typesNothing && !hasMarkedText()
+        if !event.isARepeat { pressedAsMeta[event.keyCode] = optionAsMetaKey }
     }
 
     func noteKeyDown(_ event: NSEvent) {
@@ -176,19 +194,5 @@ final class DrumTerminalView: AccessibleTerminalView {
         super.cursorStyleChanged(source: source, newStyle: newStyle)
         cursorStyle = newStyle
         session?.mirror.updateCaret(from: self)
-    }
-
-    var cursorBlinks: Bool {
-        switch cursorStyle {
-        case .blinkBlock, .blinkUnderline, .blinkBar: true
-        default: false
-        }
-    }
-
-    /// Height of one text row in points, derived from public API only.
-    var rowHeight: CGFloat {
-        let rows = getTerminal().rows
-        guard rows > 0 else { return 0 }
-        return getOptimalFrameSize().height / CGFloat(rows)
     }
 }

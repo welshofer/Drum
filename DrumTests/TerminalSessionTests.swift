@@ -188,6 +188,80 @@ struct TerminalSessionTests {
         #expect(!session.view.getTerminal().isCurrentBufferAlternate && session.view.cursorShown)
     }
 
+    @Test func optionTypesTheLayoutsCharactersOnlyWhenItIsNotMeta() throws {
+        let suite = "drum.option.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        state.terminal.shutdown() // No shell: the keys go to a recorder.
+        let view = state.terminal.view
+        let input = SentKeys()
+        view.terminalDelegate = input
+        var monitor: (NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)?
+        view.addKeyMonitor = { monitor = ($0, $1); return nil }
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        window.makeFirstResponder(view)
+        defer { window.contentView = nil; window.close() }
+        /// Sends one key event the way AppKit does: to the monitor the view
+        /// registered, then what that passes on to the window.
+        func press(_ key: String, typing character: String? = nil, _ keyCode: UInt16, with modifiers: NSEvent.ModifierFlags = .option,
+                   _ type: NSEvent.EventType = .keyDown, repeating: Bool = false) throws -> String {
+            input.bytes = []
+            let event = try #require(NSEvent.keyEvent(
+                with: type, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: character ?? key,
+                charactersIgnoringModifiers: key, isARepeat: repeating, keyCode: keyCode))
+            let (mask, handler) = try #require(monitor)
+            #expect(mask.contains(NSEvent.EventTypeMask(type: type)))
+            let passedOn = try #require(handler(event))
+            #expect(passedOn === event, "Keys go on unchanged")
+            window.sendEvent(passedOn)
+            return input.text
+        }
+        /// Arrows, Delete, Return, Escape, and Control with a digit.
+        func pressKeysThatTypeNothing() throws -> [String] {
+            [try press("\u{F702}", 123), try press("\u{F703}", 124), try press("\u{7F}", 51), try press("\r", 36),
+             try press("\u{1B}", 53), try press("5", typing: "\u{1B}", 23, with: [.control, .option])]
+        }
+        #expect(state.optionAsMeta, "Meta stays the default")
+        for keyboard in ["ordinary", "kitty"] {
+            if keyboard == "kitty" { view.feed(text: "\u{1B}[>3u") }
+            state.optionAsMeta = true
+            // A German layout puts @ on Option-L.
+            let meta = try press("l", typing: "@", 37)
+            #expect(meta == (keyboard == "kitty" ? "\u{1B}[108;3u" : "\u{1B}l"))
+            let others = try pressKeysThatTypeNothing()
+            #expect(!others.contains(""))
+            _ = try press("o", 31, with: [.control, .option, .command])
+            #expect(try press("l", typing: "@", 37) == meta, "SwiftTerm's hidden shortcut changes nothing")
+            state.optionAsMeta = false
+            #expect(try press("l", typing: "@", 37) == "@")
+            #expect(try pressKeysThatTypeNothing() == others, "\(keyboard): moving and deleting by word still work")
+            #expect(try press("l", typing: "@", 37) == "@", "Each key decides for itself")
+        }
+        // A release matches its press after another key, and after Control is
+        // let go first, even if the key repeats in between.
+        #expect(try press("\u{F702}", 123, .keyUp) == "\u{1B}[1;3:3D")
+        _ = try press("5", typing: "[", 23, repeating: true)
+        #expect(try press("5", typing: "[", 23, .keyUp) == "\u{1B}[53;3:3u")
+        state.optionAsMeta = true
+        #expect(try press("l", typing: "@", 37, .keyUp).isEmpty, "It was typed, and typed characters have none")
+        state.optionAsMeta = false
+        let relaunched = AppState(defaults: defaults)
+        defer { relaunched.terminal.shutdown() }
+        #expect(!relaunched.optionAsMeta && !relaunched.terminal.view.optionAsMetaKey)
+    }
+
+    /// SwiftTerm has a hidden shortcut for this. As a menu item it cannot get
+    /// out of step with the setting.
+    @Test func optionAsMetaShortcutIsAMenuItem() {
+        let items = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
+        #expect(items.filter { $0.keyEquivalent == "o" && $0.keyEquivalentModifierMask == [.option, .command] }.map(\.title)
+                == ["Use Option as Meta Key"])
+    }
+
     @Test func quitCancelsPendingRestartAndRejectsFurtherLaunches() async throws {
         var attempts = 0
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in attempts += 1 }

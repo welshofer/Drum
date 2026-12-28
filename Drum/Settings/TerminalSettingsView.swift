@@ -2,9 +2,18 @@ import SwiftUI
 
 struct TerminalSettingsView: View {
     @AppStorage(TerminalClipboardPolicy.writesAllowedKey) private var allowClipboardWrites = false
+    @Environment(AppState.self) private var state
 
     var body: some View {
+        @Bindable var state = state
         Form {
+            Section {
+                Toggle("Use Option as Meta key", isOn: $state.optionAsMeta)
+            } header: {
+                Text("Keyboard")
+            } footer: {
+                Text("Meta shortcuts work in shells and editors such as Emacs. Turn this off to type the characters your keyboard layout puts on Option, such as brackets or @. Option with the arrow keys or Delete works either way.")
+            }
             Section {
                 Toggle("Allow programs to write to the clipboard", isOn: $allowClipboardWrites)
             } header: {
