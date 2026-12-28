@@ -1,9 +1,11 @@
 import Foundation
 
 enum ProfileValidation {
+    static let maximumNameLength = 64
+
     static func name(_ value: String) throws -> String {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 64,
+        guard !trimmed.isEmpty, trimmed.count <= maximumNameLength,
               value.rangeOfCharacter(from: .controlCharacters) == nil else { throw ProfileError.invalidName }
         return trimmed
     }

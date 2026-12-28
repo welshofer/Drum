@@ -153,8 +153,9 @@ final class AppState {
 
     func addUserProfile(_ profile: AppearanceProfile) throws -> AppearanceProfile {
         guard userProfiles.count < AppearanceProfile.maximumCount else { throw ProfileError.tooMany }
-        userProfiles.append(profile)
-        return profile
+        let named = AppearanceProfile(id: profile.id, name: distinctName(profile.name), appearance: profile.appearance)
+        userProfiles.append(named)
+        return named
     }
 
     /// The profile keeps its name and place, and gives up the look it held.

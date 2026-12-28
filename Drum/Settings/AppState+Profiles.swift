@@ -40,6 +40,19 @@ extension AppState {
         fontSize = appearance.fontSize
     }
 
+    /// "Tube", "Tube 2" and so on. The list shows nothing but the name.
+    func distinctName(_ name: String) -> String {
+        func key(_ name: String) -> String { name.folding(options: .caseInsensitive, locale: nil) }
+        let taken = Set(appearanceProfiles.map { key($0.name) })
+        var (distinct, number) = (name, 1)
+        while taken.contains(key(distinct)) {
+            number += 1
+            let room = ProfileValidation.maximumNameLength - "\(number)".count - 1
+            distinct = name.prefix(room).trimmingCharacters(in: .whitespaces) + " \(number)"
+        }
+        return distinct
+    }
+
     @discardableResult
     func saveAppearance(named name: String) throws -> AppearanceProfile {
         try addUserProfile(.init(id: UUID().uuidString, name: try ProfileValidation.name(name), appearance: currentAppearance))

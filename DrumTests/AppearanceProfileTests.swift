@@ -108,6 +108,31 @@ struct AppearanceProfileTests {
         #expect(AppearanceProfile.factory[0].appearance != state.currentAppearance)
     }
 
+    @Test func profilesWithTheSameNameCanBeToldApart() throws {
+        let suite = "drum.profiles.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        defer { state.terminal.shutdown() }
+        let tube = try state.saveAppearance(named: "Tube")
+        #expect(tube.name == "Tube")
+        #expect(try state.saveAppearance(named: " tube ").name == "tube 2", "Case alone is no difference")
+        #expect(try state.importAppearance(AppearanceProfileEnvelope(profile: tube).encoded()).name == "Tube 3")
+        #expect(try state.saveAppearance(named: "Vintage Amber").name == "Vintage Amber 2", "Nor from a factory profile")
+        let longest = String(repeating: "é", count: 64)
+        #expect(try state.saveAppearance(named: longest).name == longest)
+        #expect(try state.saveAppearance(named: longest).name == String(repeating: "é", count: 62) + " 2")
+        let words = String(repeating: "x", count: 61) + " AB"
+        _ = try state.saveAppearance(named: words)
+        #expect(try state.saveAppearance(named: words).name == String(repeating: "x", count: 61) + " 2")
+        _ = try state.saveAppearance(named: "Weiß")
+        #expect(try state.saveAppearance(named: "WEISS").name == "WEISS 2")
+        #expect(try state.saveAppearance(named: "WEIẞ").name == "WEIẞ 3")
+        let relaunched = AppState(defaults: defaults)
+        defer { relaunched.terminal.shutdown() }
+        #expect(relaunched.userProfiles == state.userProfiles)
+    }
+
     @Test func importRejectsInvalidDocumentsWithoutPartialMutation() throws {
         let suite = "drum.profiles.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
