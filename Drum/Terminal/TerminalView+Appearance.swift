@@ -24,6 +24,17 @@ extension DrumTerminalView {
         }
     }
 
+    /// The cursor's row in the view, or nil once scrolling up has moved it out of
+    /// sight. SwiftTerm leaves the cursor's frame where it was then.
+    var cursorRow: Int? {
+        let terminal = getTerminal()
+        let end = terminal.buffer.yDisp + terminal.rows
+        // Each line below the view pushes the cursor down by one row.
+        var row = terminal.buffer.y
+        while row < terminal.rows, terminal.bufferLine(atRow: end + row - terminal.buffer.y) != nil { row += 1 }
+        return row < terminal.rows ? row : nil
+    }
+
     /// Height of one text row in points, derived from public API only.
     var rowHeight: CGFloat {
         let rows = getTerminal().rows

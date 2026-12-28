@@ -87,8 +87,13 @@ final class TerminalMirror {
     func updateCaret(from view: DrumTerminalView) {
         guard isEnabled else { return }
         let frame = view.caretFrame
+        let row = view.cursorRow
+        // SwiftTerm moves its own cursor a moment after the buffer, and not at
+        // all while a program draws in one go. It reports when it has.
+        if view.cursorShown, let row,
+           abs(view.bounds.height - frame.maxY - CGFloat(row) * view.rowHeight) > 1 { return }
         var next: Caret?
-        if view.cursorShown, frame.width > 0, frame.height > 0, frame.intersects(view.bounds) {
+        if view.cursorShown, row != nil, frame.width > 0, frame.height > 0, frame.intersects(view.bounds) {
             let flipped = CGRect(x: frame.minX, y: view.bounds.height - frame.maxY,
                                  width: frame.width, height: frame.height)
             let blinking = view.hasFocus && view.cursorBlinks

@@ -400,6 +400,62 @@ struct TerminalRenderingTests {
         #expect(session.mirror.caret?.rect.origin == wide.rect.origin && session.mirror.caret?.on == false)
     }
 
+    @Test func scrollingUpLeavesNoCursorOverTheHistory() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        window.contentView = view
+        window.orderFrontRegardless()
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        /// The screen row that the picture's cursor is on.
+        func row() -> CGFloat? { session.mirror.caret.map { $0.rect.minY / view.rowHeight } }
+        let last = CGFloat(view.getTerminal().rows - 1)
+        view.feed(text: (0..<100).map { "line \($0)\r\n" }.joined() + "typing")
+        #expect(try await waitUntil { row() == last })
+        view.scroll(toPosition: 0)
+        #expect(try await waitUntil { row() == nil }, "Its line is out of sight")
+        // Programs hide and show the cursor each time they draw.
+        view.feed(text: "\u{1B}[?2026h\u{1B}[?25l\u{1B}[?25h")
+        #expect(row() == nil)
+        view.feed(text: "x\u{1B}[?2026l")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(row() == nil)
+        view.scroll(toPosition: 1)
+        #expect(try await waitUntil { row() == last })
+        // Just out of sight, and then moved back in sight in one go.
+        view.scrollUp(lines: 2)
+        #expect(try await waitUntil { row() == nil })
+        view.feed(text: "\u{1B}[?2026h\u{1B}[?25l\u{1B}[1;1H\u{1B}[?25h")
+        #expect(row() == nil, "Nothing of this shows yet")
+        view.feed(text: "\u{1B}[?2026l")
+        session.mirror.refresh()
+        #expect(row() == nil, "SwiftTerm's own cursor is still behind")
+        #expect(try await waitUntil { row() == 2 })
+        view.scroll(toPosition: 1)
+        #expect(try await waitUntil { row() == 0 })
+        // Scrolling away is not the program's doing, so it does not wait.
+        view.feed(text: "\u{1B}[99;1H")
+        #expect(try await waitUntil { row() == last })
+        view.feed(text: "\u{1B}[?2026h")
+        view.scroll(toPosition: 0)
+        session.mirror.refresh()
+        #expect(row() == nil)
+        view.feed(text: "\u{1B}[?2026l")
+        view.scroll(toPosition: 1)
+        // Two lines up, the cursor's line is still in sight, two rows lower.
+        view.feed(text: "\u{1B}[5;3H")
+        #expect(try await waitUntil { row() == 4 })
+        view.scrollUp(lines: 2)
+        #expect(try await waitUntil { row() == 6 })
+    }
+
     @Test func nativeModePreservesTerminalAndSelectionAndResumesFreshMirror() async throws {
         let session = TerminalSession()
         let view = session.view
