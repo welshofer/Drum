@@ -46,6 +46,7 @@ struct DrumApp: App {
             SettingsView()
                 .environment(delegate.state)
         }
+        .defaultSize(width: 500, height: 748)
     }
 }
 

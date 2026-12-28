@@ -9,8 +9,23 @@ struct SettingsView: View {
             Tab("Sound", systemImage: "speaker.wave.2") { SoundSettingsView() }
             Tab("Terminal", systemImage: "terminal") { TerminalSettingsView() }
         }
-        .frame(width: 500, height: 660)
+        .frame(minWidth: 500, maxWidth: 500, minHeight: 150, maxHeight: .infinity)
+        .background(ResizableWindow())
     }
+}
+
+/// SwiftUI gives the Settings window limits, but no way to resize it. With the
+/// flag, macOS also keeps it no higher than its display. Every tab scrolls.
+private struct ResizableWindow: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.styleMask.insert(.resizable)
+        }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {}
 }
 
 private struct AppearanceSettingsView: View {

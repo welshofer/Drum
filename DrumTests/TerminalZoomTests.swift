@@ -98,6 +98,22 @@ struct TerminalZoomTests {
         #expect(menu.filter { $0.title == "Increase Font Size" }.map(\.keyEquivalent) == ["+"])
     }
 
+    /// macOS keeps a window that can be resized no higher than its display.
+    @Test func theSettingsWindowFitsAShortDisplay() async throws {
+        var settings: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" } }
+        let wasOpen = settings?.isVisible == true
+        defer { if !wasOpen { settings?.close() } }
+        let app = try #require(NSApp.mainMenu?.items.first?.submenu)
+        app.performActionForItem(at: try #require(app.items.firstIndex { $0.title.hasPrefix("Settings") }))
+        for _ in 0..<150 where settings?.isVisible != true { try await Task.sleep(for: .milliseconds(20)) }
+        let window = try #require(settings)
+        for screen in NSScreen.screens {
+            let tooHigh = CGRect(origin: screen.visibleFrame.origin, size: CGSize(width: 500, height: screen.frame.height + 100))
+            #expect(window.constrainFrameRect(tooHigh, to: screen).height == screen.visibleFrame.height)
+        }
+        #expect(window.minSize.height <= 250, "The 2560 × 720 panel at 2× scale, less the menu bar and a Dock")
+    }
+
     @Test func zoomAndProfileApplicationKeepPTYBufferAndTerminalModes() async throws {
         let suite = "drum.zoom.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
