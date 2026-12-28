@@ -4,8 +4,9 @@ import SwiftTerm
 /// One native text surface for input and output, independent of CRT opacity.
 /// The picture remains decorative; this view exposes scrollback and selection.
 class AccessibleTerminalView: LocalProcessTerminalView {
+    private let lineTexts = TerminalLineTexts()
     private var snapshot: TerminalAccessibilitySnapshot {
-        TerminalAccessibilitySnapshot(terminal: getTerminal(), selection: selection)
+        TerminalAccessibilitySnapshot(terminal: getTerminal(), selection: selection, texts: lineTexts)
     }
 
     override func isAccessibilityElement() -> Bool { true }
