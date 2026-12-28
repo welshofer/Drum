@@ -15,6 +15,13 @@ struct RootView: View {
             }
         }
         .background(Color.black)
+        .background {
+            // ⌘= is ⌘+ without Shift, and a menu item can have only one shortcut.
+            Button("Increase Font Size") { state.zoomFont(by: 1) }
+                .keyboardShortcut("=", modifiers: .command)
+                .hidden()
+                .accessibilityHidden(true)
+        }
         .navigationTitle(state.terminal.title)
         .task { state.powerOn() }
     }

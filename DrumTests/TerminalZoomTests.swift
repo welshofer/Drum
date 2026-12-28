@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import Drum
 
@@ -39,6 +40,32 @@ struct TerminalZoomTests {
             #expect(state.fontSize == size)
             #expect(SettingsStore(defaults: defaults).load(Double.self, for: .fontSize) == size)
         }
+    }
+
+    /// ⌘= is ⌘+ without Shift. The menu can show only one of them.
+    @Test func zoomsInWithoutHoldingShift() throws {
+        let suite = "drum.zoom.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        state.terminal.shutdown() // Prevent the production login-shell path.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: RootView().environment(state))
+        defer { window.contentView = nil; window.close() }
+        window.layoutIfNeeded()
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
+                                               windowNumber: window.windowNumber, context: nil, characters: "=",
+                                               charactersIgnoringModifiers: "=", isARepeat: false, keyCode: 24))
+        let size = state.fontSize
+        #expect(window.performKeyEquivalent(with: key))
+        #expect(state.fontSize == size + 1)
+        state.zoomFont(by: 100)
+        #expect(window.performKeyEquivalent(with: key))
+        #expect(state.fontSize == 48)
+        let menu = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
+        #expect(menu.filter { $0.title == "Increase Font Size" }.map(\.keyEquivalent) == ["+"])
     }
 
     @Test func zoomAndProfileApplicationKeepPTYBufferAndTerminalModes() async throws {
