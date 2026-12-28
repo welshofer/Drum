@@ -5,6 +5,36 @@ import Testing
 
 @Suite(.serialized) @MainActor
 struct TerminalZoomTests {
+    @Test func theSmallestWindowKeepsTheHistoryReadable() async throws {
+        let suite = "drum.window.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let state = AppState(defaults: defaults)
+        state.terminal.shutdown() // Prevent the production login-shell path.
+        let controller = NSHostingController(rootView: RootView().environment(state))
+        controller.sizingOptions = .minSize // As the app's window does.
+        let window = NSWindow(contentViewController: controller)
+        defer { window.orderOut(nil) }
+        window.setContentSize(NSSize(width: 1280, height: 400))
+        state.powerOn()
+        let view = state.terminal.view
+        let terminal = view.getTerminal()
+        // The view starts out at another size, outside any window.
+        func isLaidOut() -> Bool { view.window === window && view.bounds.width > 1_100 }
+        for _ in 0..<250 where !isLaidOut() { try await Task.sleep(for: .milliseconds(20)); window.layoutIfNeeded() }
+        try #require(isLaidOut())
+        let columns = terminal.cols
+        let history = (0..<200).map { "line \($0) " + String(repeating: "x", count: 60) }
+        view.feed(text: "\u{1B}[2J\u{1B}[H" + history.map { $0 + "\r\n" }.joined())
+        window.setContentSize(NSSize(width: 60, height: 40)) // The window stops at its own minimum.
+        window.layoutIfNeeded()
+        #expect(terminal.cols < columns && terminal.cols >= 30 && terminal.rows >= 4, "\(terminal.cols) × \(terminal.rows)")
+        window.setContentSize(NSSize(width: 1280, height: 400))
+        window.layoutIfNeeded()
+        let kept = String(decoding: terminal.getBufferAsData(), as: UTF8.self).split(separator: "\n").map(String.init)
+        #expect(kept.suffix(200) == history)
+    }
+
     @Test func zoomClampsPersistsAndResetsForEachFont() {
         let suite = "drum.zoom.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

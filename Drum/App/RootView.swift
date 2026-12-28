@@ -14,6 +14,9 @@ struct RootView: View {
                                                             reduceMotion: reduceMotion))
             }
         }
+        // Lines wrap to the window's width, and those that no longer fit in the
+        // scrollback are gone. Two columns would erase it all.
+        .frame(minWidth: 480, minHeight: 160)
         .background(Color.black)
         .background {
             // ⌘= is ⌘+ without Shift, and a menu item can have only one shortcut.
