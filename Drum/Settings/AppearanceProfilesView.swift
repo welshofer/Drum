@@ -7,6 +7,7 @@ struct AppearanceProfilesView: View {
     @State private var name = ""
     @State private var importing = false
     @State private var exporting = false
+    @State private var removing: AppearanceProfile?
     @State private var document: AppearanceProfileDocument?
     @State private var errorMessage: String?
 
@@ -31,11 +32,15 @@ struct AppearanceProfilesView: View {
                     Button("Apply Profile") { if let selected { state.apply(selected) } }
                         .disabled(selected == nil)
                     RestoreAppearanceButton()
-                    Button("Remove", role: .destructive) {
-                        state.removeAppearance(id: selectedID)
-                        selectedID = "factory.amber"
-                    }
-                    .disabled(!state.userProfiles.contains { $0.id == selectedID })
+                    Button("Remove…", role: .destructive) { removing = selected }
+                        .disabled(!state.userProfiles.contains { $0.id == selectedID })
+                        .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(
+                            get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { profile in
+                            Button("Remove", role: .destructive) {
+                                state.removeAppearance(id: profile.id)
+                                if selectedID == profile.id { selectedID = "factory.amber" }
+                            }
+                        } message: { _ in Text("You can’t undo this. To keep a copy, export the profile first.") }
                 }
             } header: { Text("Appearance profiles") } footer: {
                 Text("Apply changes the font, colours, and tube effects. The shell keeps running. Changing font size reflows text and clears its selection.")
