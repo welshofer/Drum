@@ -1,5 +1,6 @@
 import AppKit
 import SwiftTerm
+import Synchronization
 import Testing
 @testable import Drum
 
@@ -47,15 +48,16 @@ struct TerminalSessionTests {
         }
     }
 
-    @Test func restartUsesOnlyAnExistingLocalReportedDirectory() throws {
+    @Test func restartUsesOnlyAnExistingLocalReportedDirectory() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         var launchedAt: String?
         let session = TerminalSession { _, path in launchedAt = path }
         session.hostCurrentDirectoryUpdate(source: session.view, directory: directory.absoluteString)
-        #expect(session.restartDirectory == directory.path)
+        #expect(await nextFolder(session) == directory.path)
         session.startIfNeeded()
+        try await wait { launchedAt != nil }
         #expect(launchedAt == directory.path)
         var local = URLComponents(url: directory, resolvingAgainstBaseURL: false)!
         // Shells report the kernel's host name; Foundation may use another one.
@@ -65,16 +67,16 @@ struct TerminalSessionTests {
             local.host = host
             #expect(TerminalWorkingDirectory.localPath(local.string) == directory.path)
         }
-        local.host = "remote.example.invalid"
-        session.hostCurrentDirectoryUpdate(source: session.view, directory: local.string)
-        #expect(session.restartDirectory == NSHomeDirectory())
-        for report in [nil, "https://example.com/tmp", "file:relative", directory.path] as [String?] {
+        for report in ["file://remote.example.invalid/usr", nil, "https://example.com/tmp", "file:relative", "/usr"] as [String?] {
             session.hostCurrentDirectoryUpdate(source: session.view, directory: report)
-            #expect(session.restartDirectory == NSHomeDirectory())
+            #expect(await nextFolder(session) == directory.path, "It says nothing about the local shell")
         }
-        session.hostCurrentDirectoryUpdate(source: session.view, directory: directory.absoluteString)
         try FileManager.default.removeItem(at: directory)
-        #expect(session.restartDirectory == NSHomeDirectory())
+        #expect(await nextFolder(session) == NSHomeDirectory())
+        launchedAt = nil
+        session.retryLaunch()
+        try await wait { launchedAt != nil }
+        #expect(launchedAt == NSHomeDirectory(), "Checked again before every launch")
     }
 
     @Test func outputQueuedBehindABusyMainThreadStillComesFirst() async throws {
@@ -101,6 +103,21 @@ struct TerminalSessionTests {
         while launches == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
         #expect(launches == 1)
         #expect(String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self).contains("main screen"))
+    }
+
+    private func nextFolder(_ session: TerminalSession) async -> String {
+        await session.restartPath() ?? NSHomeDirectory()
+    }
+
+    private func wait(_ location: SourceLocation = #_sourceLocation, until done: () async throws -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while try await !done() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("Timed out", sourceLocation: location)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 
     /// Ends the shell, delivers output that was still on its way, and waits
@@ -284,6 +301,182 @@ struct TerminalSessionTests {
         let items = NSApp.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
         #expect(items.filter { $0.keyEquivalent == "o" && $0.keyEquivalentModifierMask == [.option, .command] }.map(\.title)
                 == ["Use Option as Meta Key"])
+    }
+
+    /// The shell reports nothing at all, or one folder before it moves to another.
+    @Test(arguments: ["", "printf '\\033]7;file:///usr\\007'; "])
+    func restartFollowsAShellThatMovesSilently(after report: String) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drum cwd \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var launches: [String] = []
+        let session = TerminalSession(restartDelay: .milliseconds(20)) { view, directory in
+            launches.append(directory)
+            guard launches.count == 1 else { return }
+            // A real shell on a real PTY. It exits once it is sent a line.
+            view.startProcess(executable: "/bin/sh", args: ["-c", "\(report)cd '\(folder.path)'; printf moved; read line"])
+        }
+        defer { session.shutdown() }
+        session.startIfNeeded()
+        let pid = session.view.process.shellPid
+        // The system spells out symbolic links, such as /var in the path to this folder.
+        let expected = try #require(realpath(folder.path, nil).map { String(cString: $0) })
+        try await wait { await nextFolder(session) == expected }
+        #expect(TerminalFolder(of: pid)?.path == expected)
+        session.view.send(txt: "\n")
+        try await wait { launches.count == 2 }
+        #expect(launches.count == 2 && launches.last == expected)
+        #expect(TerminalFolder(of: pid) == nil, "Gone with the process")
+    }
+
+    @Test func aFolderIsOnlyUsedWhileItIsTheSameOne() throws {
+        let files = FileManager.default
+        let base = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let (old, moved) = (base.appendingPathComponent("old"), base.appendingPathComponent("moved"))
+        try files.createDirectory(at: old, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: base) }
+        let shell = Process(), input = Pipe()
+        (shell.executableURL, shell.currentDirectoryURL, shell.standardInput) = (URL(fileURLWithPath: "/bin/cat"), old, input)
+        try shell.run()
+        defer { try? input.fileHandleForWriting.close() }
+        let seen = try #require(TerminalFolder(of: shell.processIdentifier))
+        #expect(seen.usablePath == seen.path && seen.path.hasSuffix("/old"))
+        // Renamed, and now another folder has its old name.
+        try files.moveItem(at: old, to: moved)
+        #expect(seen.usablePath == nil)
+        try files.createDirectory(at: old, withIntermediateDirectories: true)
+        #expect(seen.usablePath == nil)
+        let again = try #require(TerminalFolder(of: shell.processIdentifier))
+        #expect(again.path.hasSuffix("/moved") && again.usablePath == again.path, "The shell is still in it")
+        try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: moved.path)
+        #expect(again.usablePath == nil, "It exists, but nobody can enter it")
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: moved.path)
+        for (report, path) in [(old.path, old.path), ("/etc/hosts", nil), ("/nowhere", nil)] as [(String, String?)] {
+            #expect(TerminalFolder(reported: report).usablePath == path)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theNewestAnswerOrReportCounts() async throws {
+        let answers = DispatchSemaphore(value: 0)
+        let (asked, ask) = AsyncStream.makeStream(of: Void.self)
+        var looks = asked.makeAsyncIterator()
+        let session = TerminalSession { view, _ in view.startProcess(executable: "/bin/cat") }
+        defer {
+            session.shutdown()
+            for _ in 0..<9 { answers.signal() }
+        }
+        func output(_ text: String) { session.view.dataReceived(slice: Array(text.utf8)[...]) }
+        session.startIfNeeded()
+        session.patience = .seconds(60)
+        session.findFolder = { _ in ask.yield(); answers.wait(); return TerminalFolder(reported: "/bin") }
+        output("x")
+        await looks.next(isolation: #isolation)
+        // The shell reports a folder while the system has not answered yet.
+        output("\u{1B}]7;file:///usr\u{7}")
+        answers.signal()
+        // That output leads to another look, and there is only one at a time.
+        await looks.next(isolation: #isolation)
+        #expect(await nextFolder(session) == "/usr", "The answer is older than the report")
+        // A remote report does not make the answer any older.
+        output("\u{1B}]7;file://elsewhere.example.invalid/usr\u{7}")
+        answers.signal()
+        await looks.next(isolation: #isolation)
+        #expect(await nextFolder(session) == "/bin", "The system has seen the shell since")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func lateOutputDoesNotReachTheNextShell() async throws {
+        let answers = DispatchSemaphore(value: 0)
+        let (asked, ask) = AsyncStream.makeStream(of: String.self)
+        var questions = asked.makeAsyncIterator()
+        var launches: [(path: String, isAlternate: Bool, pastes: Bool)] = []
+        let session = TerminalSession(restartDelay: .milliseconds(20)) { view, path in
+            launches.append((path, view.getTerminal().isCurrentBufferAlternate, view.getTerminal().bracketedPasteMode))
+        }
+        defer {
+            session.shutdown()
+            for _ in 0..<9 { answers.signal() }
+        }
+        session.patience = .seconds(60)
+        session.findPath = { ask.yield($0.path); answers.wait(); return $0.usablePath }
+        session.hostCurrentDirectoryUpdate(source: session.view, directory: "file:///bin")
+        session.processTerminated(source: session.view, exitCode: 0)
+        // The file system takes its time, and the old shell's last output comes.
+        #expect(await questions.next(isolation: #isolation) == "/bin")
+        session.view.dataReceived(slice: Array("\u{1B}]7;file:///usr\u{7}\u{1B}[?1049h\u{1B}[?2004h".utf8)[...])
+        answers.signal()
+        #expect(await questions.next(isolation: #isolation) == "/usr")
+        #expect(launches.isEmpty)
+        answers.signal()
+        try await wait { !launches.isEmpty }
+        let launch = try #require(launches.first)
+        #expect(launch.path == "/usr" && !launch.isAlternate && !launch.pastes)
+        // That launch failed, so a second exit does not start another shell, nor look for a folder.
+        #expect(session.launchError != nil)
+        session.findPath = { _ in Issue.record("Asked for a folder"); return nil }
+        session.processTerminated(source: session.view, exitCode: 0)
+        try await wait { (screen(session).components(separatedBy: "shell exited").count - 1) == 2 }
+        #expect(launches.count == 1)
+    }
+
+    /// A question to a dead volume keeps a thread, so there is none without need.
+    @Test(.timeLimit(.minutes(1))) func noFolderIsLookedForWithoutAShellToStart() async throws {
+        let questions = Mutex(0)
+        let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in }
+        defer { session.shutdown() }
+        session.findPath = { _ in questions.withLock { $0 += 1 }; return nil }
+        session.hostCurrentDirectoryUpdate(source: session.view, directory: "file:///bin")
+        for _ in 0...TerminalSession.maxRestarts { session.processTerminated(source: session.view, exitCode: 0) }
+        try await wait { screen(session).contains("not restarting") }
+        #expect(questions.withLock { $0 } == 0)
+        let quitting = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in }
+        quitting.findPath = session.findPath
+        quitting.hostCurrentDirectoryUpdate(source: quitting.view, directory: "file:///bin")
+        quitting.processTerminated(source: quitting.view, exitCode: 0)
+        quitting.shutdown()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(questions.withLock { $0 } == 0)
+    }
+
+    private func screen(_ session: TerminalSession) -> String {
+        String(decoding: session.view.getTerminal().getBufferAsData(), as: UTF8.self)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOverlongPathIsNotTakenForAnotherFolder() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("drum-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        let shell = Process(), input = Pipe(), output = Pipe()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.currentDirectoryURL = base
+        shell.arguments = ["-c", """
+            echo ready; read line
+            d=$(printf 'd%.0s' $(seq 100)); for i in $(seq 12); do mkdir $d; cd $d; done
+            echo deep; read line
+            cd '\(base.path)'; rm -rf '\(base.path)'
+            """]
+        (shell.standardInput, shell.standardOutput) = (input, output)
+        try shell.run()
+        var lines = output.fileHandleForReading.bytes.lines.makeAsyncIterator()
+        let ready = try await lines.next(isolation: #isolation)
+        let start = try #require(TerminalFolder(of: shell.processIdentifier))
+        #expect(ready == "ready" && start.usablePath?.hasSuffix(base.lastPathComponent) == true)
+        input.fileHandleForWriting.write(Data("\n".utf8))
+        let deep = try await lines.next(isolation: #isolation)
+        // The system gives only the end of a path this long: "/ddd…" is not it.
+        let end = try #require(TerminalFolder(of: shell.processIdentifier), "Not even the folder before is it")
+        #expect(deep == "deep" && end != start && end.usablePath == nil)
+        #expect(shell.isRunning)
+        try input.fileHandleForWriting.close()
+        while shell.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aDeadVolumeKeepsAFewThreadsAtMost() async throws {
+        let stuck = DispatchSemaphore(value: 0)
+        for _ in 0..<TerminalWorkingDirectory.mostWaiting {
+            #expect(await TerminalWorkingDirectory.answer(within: .milliseconds(10)) { stuck.wait(); return true } == nil)
+        }
+        #expect(await TerminalWorkingDirectory.answer { true } == nil, "It does not even ask")
+        for _ in 0..<TerminalWorkingDirectory.mostWaiting { stuck.signal() }
+        try await wait { await TerminalWorkingDirectory.answer { true } == true }
     }
 
     @Test func selectedTextSurvivesOutputButNeverMovesToOtherText() throws {

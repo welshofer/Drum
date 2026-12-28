@@ -19,13 +19,14 @@ final class TerminalSession {
     private(set) var isRunning = false
     private(set) var launchError: String?
     private(set) var launchFailures = 0
-    private(set) var reportedDirectory: String?
-    var restartDirectory: String {
-        if let reportedDirectory, TerminalWorkingDirectory.isDirectory(reportedDirectory) {
-            return reportedDirectory
-        }
-        return NSHomeDirectory()
-    }
+    /// Where the system last saw the shell, or a folder that it reported since.
+    @ObservationIgnored private var folder: TerminalFolder?
+    @ObservationIgnored private var reports = 0
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    /// Tests replace these.
+    @ObservationIgnored var findFolder: @Sendable (pid_t) -> TerminalFolder? = TerminalFolder.init(of:)
+    @ObservationIgnored var findPath: @Sendable (TerminalFolder) -> String? = { $0.usablePath }
+    @ObservationIgnored var patience = Duration.seconds(2)
     static let maxLaunchFailures = 4
     var canRetryLaunch: Bool { !isShuttingDown && launchError != nil && launchFailures < Self.maxLaunchFailures }
     @ObservationIgnored private let launch: @MainActor (DrumTerminalView, String) -> Void
@@ -109,7 +110,31 @@ final class TerminalSession {
 
     func startIfNeeded() {
         guard !isShuttingDown, !isRunning, launchError == nil, restart == nil else { return }
-        launch(view, restartDirectory)
+        // The very first shell has no folder to look for.
+        guard folder != nil else { return start(in: nil) }
+        restart = Task { @MainActor [weak self] in
+            let path = await self?.restartPath()
+            guard !Task.isCancelled, let self else { return }
+            restart = nil
+            start(in: path)
+        }
+    }
+
+    /// Where the next shell starts; nil is home. A network volume may not
+    /// answer, so this waits, but briefly and off the main actor.
+    func restartPath() async -> String? {
+        // The shell's last output can bring a report while the file system
+        // answers. Never go by the older folder then.
+        for _ in 0..<3 {
+            guard let folder else { return nil }
+            let path = await TerminalWorkingDirectory.answer(within: patience) { [findPath] in findPath(folder) }
+            if folder == self.folder { return path }
+        }
+        return nil
+    }
+
+    private func start(in path: String?) {
+        launch(view, path ?? NSHomeDirectory())
         isRunning = view.process.running
         if isRunning {
             launchFailures = 0
@@ -151,6 +176,8 @@ final class TerminalSession {
         restart = nil
         cleanup?.cancel()
         cleanup = nil
+        looking?.cancel()
+        looking = nil
         mirror.stop()
         // SwiftTerm retains shellPid after waitpid reaps it. Only a process
         // still owned by this session may be signalled; an old PID can be reused.
@@ -158,7 +185,7 @@ final class TerminalSession {
         isRunning = false
     }
 
-    isolated deinit { restart?.cancel(); cleanup?.cancel() }
+    isolated deinit { restart?.cancel(); cleanup?.cancel(); looking?.cancel() }
 
     /// Drops the history and the screen above the line being typed, which moves
     /// to the top. The program is not told: shells find their line by where the
@@ -245,7 +272,10 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
     }
 
     func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {
-        reportedDirectory = TerminalWorkingDirectory.localPath(directory)
+        // A remote folder says nothing about where the local shell is.
+        guard let path = TerminalWorkingDirectory.localPath(directory) else { return }
+        folder = TerminalFolder(reported: path)
+        reports += 1
     }
 
     /// The shell went away (exit, ⌃D). Say so on the tube and start a fresh
@@ -254,6 +284,8 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         isRunning = false
         restart?.cancel()
         restart = nil
+        looking?.cancel()
+        looking = nil
         guard !isShuttingDown else { return }
         let status = TerminalWaitStatus.describe(exitCode)
         let now = Date()
@@ -266,16 +298,35 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         restart = Task { @MainActor [weak self] in
             try? await Task.sleep(for: delay)
             await self?.waitForQuietOutput()
+            let path = restarting && self?.launchError == nil ? await self?.restartPath() : nil
             guard !Task.isCancelled, let self, !isShuttingDown else { return }
+            // No waiting from here on: output in between could switch modes on.
             restart = nil
             resetProgramModes()
             view.show("\r\n\(notice)\u{1B}[0m\r\n")
-            if restarting { startIfNeeded() }
+            if restarting, launchError == nil { start(in: path) }
         }
     }
 
     func noteOutput() {
         lastOutput = .now
+        if looking == nil { lookForTheShell() }
+    }
+
+    /// A prompt follows every `cd`, so look where the shell is after output.
+    /// Once it has exited, the system cannot say.
+    private func lookForTheShell() {
+        guard isRunning else { return }
+        looking = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled, let (find, pid, limit, output, before) = self.map({ ($0.findFolder, $0.view.process.shellPid, $0.patience, $0.lastOutput, $0.reports) }) else { return }
+            let seen = await TerminalWorkingDirectory.answer(within: limit) { find(pid) }
+            guard !Task.isCancelled, let self else { return }
+            looking = nil
+            // A report that came meanwhile is newer.
+            if let seen, reports == before { folder = seen }
+            if lastOutput != output { lookForTheShell() }
+        }
     }
 
     /// A shell's last output can arrive after its exit, and must land on the
