@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -355,6 +356,7 @@ struct TerminalRenderingTests {
             view.session = nil
             window.close()
         }
+        view.prefersStillCursor = false // Whatever this Mac prefers.
         view.feed(text: "text")
         func blinksOff() async throws -> Bool {
             // The app's own window can take the focus while it opens.
@@ -454,6 +456,61 @@ struct TerminalRenderingTests {
         #expect(try await waitUntil { row() == 4 })
         view.scrollUp(lines: 2)
         #expect(try await waitUntil { row() == 6 })
+    }
+
+    @Test func aMacThatPrefersAStillCursorGetsOneInBothRenderingModes() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        window.contentView = view
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        func focus() {
+            // The app's own window can take the focus while it opens.
+            guard !view.hasFocus else { return }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(view)
+            view.hasFocus = true
+            session.mirror.updateCaret(from: view)
+        }
+        /// SwiftTerm draws this one itself while the CRT effect is off.
+        func nativeCursorBlinks() -> Bool {
+            view.subviews.contains { $0.frame == view.caretFrame && $0.layer?.animationKeys()?.isEmpty == false }
+        }
+        view.prefersStillCursor = false
+        view.feed(text: "a界\u{8}\u{8}")
+        let cell = view.getOptimalFrameSize().width / CGFloat(view.getTerminal().cols)
+        #expect(try await waitUntil {
+            focus()
+            return view.caretFrame.width > cell * 1.5 && nativeCursorBlinks() && session.mirror.caret?.on == false
+        }, "Both blink over a wide character")
+        let wide = view.caretFrame
+        view.prefersStillCursor = true
+        #expect(session.mirror.caret?.on == true && session.mirror.caret?.blinks == false && !nativeCursorBlinks())
+        #expect(try await waitUntil { view.caretFrame == wide && session.mirror.caret?.rect.width == wide.width }, "It stays wide")
+        for request in ["1", "3", "5"] {
+            view.feed(text: "\u{1B}[\(request) q")
+            focus()
+            #expect(!view.cursorBlinks && !nativeCursorBlinks())
+        }
+        view.prefersStillCursor = false
+        focus()
+        #expect(view.cursorStyle == .blinkBar && view.cursorBlinks && nativeCursorBlinks(), "The program's own choice comes back")
+        view.dataReceived(slice: Array("\u{1B}[?1000h".utf8)[...])
+        view.selection.setSelection(start: Position(col: 0, row: 0), end: Position(col: 1, row: 0))
+        view.prefersStillCursor = true
+        #expect(view.selection.active && view.allowMouseReporting)
+        // The Mac's setting changed: read it again.
+        let preferred = AccessibilitySettings.prefersNonBlinkingTextInsertionIndicator
+        view.prefersStillCursor = !preferred
+        NotificationCenter.default.post(name: AccessibilitySettings.prefersNonBlinkingTextInsertionIndicatorDidChangeNotification, object: nil)
+        #expect(view.prefersStillCursor == preferred)
     }
 
     @Test func nativeModePreservesTerminalAndSelectionAndResumesFreshMirror() async throws {

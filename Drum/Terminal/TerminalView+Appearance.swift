@@ -19,7 +19,7 @@ extension SwiftTerm.TerminalView {
 extension DrumTerminalView {
     var cursorBlinks: Bool {
         switch cursorStyle {
-        case .blinkBlock, .blinkUnderline, .blinkBar: true
+        case .blinkBlock, .blinkUnderline, .blinkBar: !prefersStillCursor
         default: false
         }
     }

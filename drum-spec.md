@@ -61,6 +61,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Right-click menu:** Copy, Paste and Select All, also on a control-click unless the program reads the mouse. SwiftTerm does not pass right clicks on. Copy needs selected text, in this menu and in the Edit menu.
 
+**Cursor:** programs choose its shape and whether it blinks. The Mac setting Prefer non-blinking cursor keeps the shape and stops the blinking, also when it changes while Drum runs.
+
 **Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
 
 ## 3. Window

@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import SwiftTerm
 
@@ -9,6 +10,44 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     private var selectedLines: [BufferLine?] = []
     private var snapshot: TerminalAccessibilitySnapshot {
         TerminalAccessibilitySnapshot(terminal: getTerminal(), selection: selection, texts: lineTexts)
+    }
+
+    /// System Settings → Accessibility → Prefer non-blinking cursor.
+    var prefersStillCursor = false {
+        didSet {
+            guard prefersStillCursor != oldValue else { return }
+            cursorStyleChanged(source: getTerminal(), newStyle: getTerminal().options.cursorStyle)
+            // SwiftTerm makes the cursor one cell wide there, and as wide as the
+            // character under it only after output, which would clear the
+            // selection of a program that reads the mouse.
+            let reportsMouse = allowMouseReporting
+            allowMouseReporting = false
+            feed(byteArray: [])
+            allowMouseReporting = reportsMouse
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        let name = AccessibilitySettings.prefersNonBlinkingTextInsertionIndicatorDidChangeNotification
+        NotificationCenter.default.removeObserver(self, name: name, object: nil)
+        guard window != nil else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(followCursorSetting), name: name, object: nil)
+        followCursorSetting()
+    }
+
+    @objc private func followCursorSetting() {
+        prefersStillCursor = AccessibilitySettings.prefersNonBlinkingTextInsertionIndicator
+    }
+
+    /// SwiftTerm's own cursor, which shows while the CRT effect is off.
+    override func cursorStyleChanged(source: Terminal, newStyle: CursorStyle) {
+        let still: CursorStyle = switch newStyle {
+        case .blinkBlock, .steadyBlock: .steadyBlock
+        case .blinkUnderline, .steadyUnderline: .steadyUnderline
+        case .blinkBar, .steadyBar: .steadyBar
+        }
+        super.cursorStyleChanged(source: source, newStyle: prefersStillCursor ? still : newStyle)
     }
 
     override func isAccessibilityElement() -> Bool { true }
