@@ -30,6 +30,8 @@ final class TerminalMirror {
 
     @ObservationIgnored private weak var view: DrumTerminalView?
     @ObservationIgnored private var dirty = true
+    /// Dirty as well, but a program may first finish what it draws in one go.
+    @ObservationIgnored private var waiting = false
     @ObservationIgnored private(set) var isCapturing = false
     @ObservationIgnored private var clock: TerminalDisplayClock?
     @ObservationIgnored private var windowObserver: TerminalWindowObserver?
@@ -68,10 +70,10 @@ final class TerminalMirror {
         }
     }
 
-    func markDirty(_ rect: CGRect? = nil) {
+    func markDirty(_ rect: CGRect? = nil, canWait: Bool = false) {
         guard isEnabled, !isCapturing else { return }
         bitmaps.invalidate(rect)
-        dirty = true
+        if canWait { waiting = true } else { dirty = true }
         clock?.setPaused(!isVisible)
     }
 
@@ -161,7 +163,7 @@ final class TerminalMirror {
             isVisible = visible
             if visible { markDirty() }
         }
-        clock?.setPaused(!isEnabled || !visible || (!dirty && scrollerDeadline <= CACurrentMediaTime()))
+        clock?.setPaused(!isEnabled || !visible || isIdle(at: CACurrentMediaTime()))
         updateCaret(from: view)
     }
 
@@ -176,12 +178,16 @@ final class TerminalMirror {
         let now = CACurrentMediaTime()
         if scrollerDeadline > now, now >= nextScrollerRefresh {
             for scroller in view.subviews.compactMap({ $0 as? NSScroller }) {
-                markDirty(scroller.frame)
+                markDirty(scroller.frame, canWait: true)
             }
             nextScrollerRefresh = now + 1 / 30
         }
-        if dirty { capture(view) }
-        clock?.setPaused(!dirty && scrollerDeadline <= now)
+        if dirty || waiting && !view.getTerminal().synchronizedOutputActive { capture(view) }
+        clock?.setPaused(isIdle(at: now))
+    }
+
+    private func isIdle(at now: CFTimeInterval) -> Bool {
+        !dirty && !waiting && scrollerDeadline <= now
     }
 
     private func capture(_ view: DrumTerminalView) {
@@ -197,6 +203,7 @@ final class TerminalMirror {
             self.image = image
             if self.scale != scale { self.scale = scale }
             dirty = false
+            waiting = false
             observer?.captured(start: start, end: CACurrentMediaTime(), drawnArea: bitmaps.lastDrawnArea)
         }
         updateCaret(from: view)

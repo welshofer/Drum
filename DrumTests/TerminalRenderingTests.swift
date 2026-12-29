@@ -406,6 +406,65 @@ struct TerminalRenderingTests {
         if ContinuousClock.now - lastOn < TerminalMirror.blinkHalfPeriod { #expect(session.mirror.caret?.on == false) }
     }
 
+    /// The mouse redraws what it selects, everything else the whole view.
+    @Test func theCRTPictureShowsASelectionMadeWithoutTheMouse() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        host.attach(view)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        /// Waits until nothing is left to draw, and compares it with the terminal.
+        func picture() async throws -> CGImage {
+            for _ in 0..<30 {
+                let last = session.mirror.image
+                try await Task.sleep(for: .milliseconds(300))
+                guard let last, session.mirror.image === last else { continue }
+                let all = TerminalBitmapStore().capture(view, scale: session.mirror.scale, liveResize: false)
+                #expect(try pixels(last) == pixels(#require(all)))
+                return last
+            }
+            return try #require(nil, "The picture never came to rest")
+        }
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        output("text")
+        let plain = try await picture()
+        view.selectAll()
+        #expect(try await pixels(picture()) != pixels(plain))
+        view.selection.selectNone()
+        #expect(try await pixels(picture()) == pixels(plain))
+        // A program that reads the mouse ends the selection with its output.
+        // The scroll bar fades out at the same time, and has to wait as well.
+        view.selectAll()
+        session.mirror.noteScrollActivity()
+        session.mirror.refresh()
+        let selected = session.mirror.image
+        output("\u{1B}[?1000h\u{1B}[?2026h\u{1B}[2J")
+        #expect(!view.selection.active)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(session.mirror.image === selected || !view.getTerminal().synchronizedOutputActive, "It is still drawing")
+        output("\rtext\u{1B}[?2026l")
+        #expect(try await pixels(picture()) == pixels(plain))
+        // Nothing else has to change for that.
+        view.selectAll()
+        _ = try await picture()
+        output("\u{1B}[?1000h")
+        #expect(try await pixels(picture()) == pixels(plain))
+        // SwiftTerm draws what comes back for a typed key before the output ends.
+        view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        output("x")
+        #expect(try await pixels(picture()) != pixels(plain))
+    }
+
     @Test func scrollingUpLeavesNoCursorOverTheHistory() async throws {
         let session = TerminalSession()
         let view = session.view

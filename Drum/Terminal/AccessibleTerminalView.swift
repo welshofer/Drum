@@ -105,9 +105,11 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     /// be selected and copied under one that keeps printing.
     override func dataReceived(slice: ArraySlice<UInt8>) {
         allowMouseReporting = getTerminal().mouseMode != .off
-        keeper.duringOutput { super.dataReceived(slice: slice) }
-        allowMouseReporting = getTerminal().mouseMode != .off
-        if allowMouseReporting { selection.selectNone() }
+        keeper.duringOutput {
+            super.dataReceived(slice: slice)
+            allowMouseReporting = getTerminal().mouseMode != .off
+            if allowMouseReporting { selection.selectNone() }
+        }
     }
 
     /// A message of Drum's own. It is output as well, as far as a selection goes.

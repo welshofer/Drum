@@ -52,11 +52,13 @@ struct TerminalBitmapStoreTests {
         let image = try #require(store.capture(view, scale: 2, liveResize: false))
         #expect(image.width == 80 && image.height == 80)
         #expect(pixels(image) == pixels(try reference(view)))
-        view.rows = [.green, .green, .green, .green]
-        store.invalidate()
-        for _ in 0..<2 {
-            let refreshed = try #require(store.capture(view, scale: 2, liveResize: false))
-            #expect(pixels(refreshed) == pixels(try reference(view)))
+        for (color, everything) in [(NSColor.green, nil), (.blue, CGRect.infinite)] {
+            view.rows = [color, color, color, color]
+            store.invalidate(everything)
+            for _ in 0..<2 {
+                let refreshed = try #require(store.capture(view, scale: 2, liveResize: false))
+                #expect(pixels(refreshed) == pixels(try reference(view)))
+            }
         }
     }
 

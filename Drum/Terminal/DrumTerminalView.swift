@@ -106,13 +106,10 @@ final class DrumTerminalView: AccessibleTerminalView {
         TerminalLinkPolicy.activate(link)
     }
 
-    override var needsDisplay: Bool {
-        didSet { if needsDisplay { session?.mirror.markDirty() } }
-    }
-
+    /// AppKit also calls this for `needsDisplay = true`.
     override func setNeedsDisplay(_ invalidRect: NSRect) {
         super.setNeedsDisplay(invalidRect)
-        session?.mirror.markDirty(invalidRect)
+        session?.mirror.markDirty(invalidRect, canWait: keeper.isWriting)
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {

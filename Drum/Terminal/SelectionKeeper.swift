@@ -19,7 +19,7 @@ import SwiftTerm
     private unowned let terminal: Terminal
     private unowned let selection: SelectionService
     private var selected: Selected?
-    private var isWriting = false
+    private(set) var isWriting = false
     private var watching: Task<Void, Never>?
     private var misses = 0
     /// Tests replace this.
