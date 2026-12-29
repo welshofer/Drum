@@ -19,6 +19,12 @@ enum TerminalPastePolicy {
         })
     }
 
+    /// The same as someone would type it, with Return at the end of a line. A
+    /// line feed is ⌃J, which joins lines in nano.
+    static func typed(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\r").replacingOccurrences(of: "\n", with: "\r")
+    }
+
     /// Dropped files become shell arguments, each followed by a space. Anything
     /// else is pasted as text. A control character in a file name would act as
     /// a key press, so such a drop is refused.
@@ -41,24 +47,21 @@ enum TerminalPastePolicy {
 }
 
 extension DrumTerminalView {
-    /// SwiftTerm's paste with filtered text. An empty bracketed paste is still
-    /// sent: programs read it as "the clipboard holds something else, an image".
+    /// Filtered text, sent as it is: SwiftTerm would make a key press of it for a
+    /// program that asks for every key in Kitty's protocol, and lose it. An empty
+    /// bracketed paste is still sent: programs read it as "the clipboard holds
+    /// something else, an image".
     func paste(from pasteboard: NSPasteboard) { paste(pasteboard.string(forType: .string) ?? "") }
 
     private func paste(_ unfiltered: String) {
         let text = TerminalPastePolicy.sanitized(unfiltered)
+        unmarkText()
         if getTerminal().bracketedPasteMode {
-            unmarkText()
-            send(txt: TerminalPastePolicy.start)
-            forgetUnfinishedKey()
-            send(txt: text)
-            send(txt: TerminalPastePolicy.end)
-        } else if text.isEmpty {
-            unmarkText()
-            forgetUnfinishedKey()
-        } else {
-            insertText(text, replacementRange: NSRange(location: 0, length: 0))
+            send(txt: TerminalPastePolicy.start + text + TerminalPastePolicy.end)
+        } else if !text.isEmpty {
+            send(txt: TerminalPastePolicy.typed(text))
         }
+        forgetUnfinishedKey()
     }
 
     override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {

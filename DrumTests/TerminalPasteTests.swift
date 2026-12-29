@@ -30,15 +30,18 @@ struct TerminalPasteTests {
         let hostile = "echo hello\u{1B}[201~\nfirst-command\n\u{03}second-command\n\u{9B}201~\u{7F}\u{00}"
         let visible = "echo hello[201~\nfirst-command\nsecond-command\n201~"
         #expect(sent(pasting: hostile, bracketed: true) == "\u{1B}[200~\(visible)\u{1B}[201~")
-        #expect(sent(pasting: hostile, bracketed: false) == visible)
+        #expect(sent(pasting: hostile, bracketed: false) == visible.replacing("\n", with: "\r"))
         // Removing one marker must not assemble another from its neighbours.
         #expect(sent(pasting: "\u{1B}[20\u{1B}[201~1~x", bracketed: true) == "\u{1B}[200~[20[201~1~x\u{1B}[201~")
     }
 
-    @Test func ordinaryTextPastesUnchanged() {
-        let text = "\tindented café e\u{301} 界 👩‍👩‍👧 –\r\nsecond line\n"
-        #expect(sent(pasting: text, bracketed: true) == "\u{1B}[200~\(text)\u{1B}[201~")
-        #expect(sent(pasting: text, bracketed: false) == text)
+    /// Without brackets a program takes a paste for typing, so Return ends its
+    /// lines. A program that asks for every key is no exception.
+    @Test(arguments: [0, 1, 8, 31]) func ordinaryTextArrivesWhole(enhancedKeys: Int) {
+        let line = "\tindented café e\u{301} 界 👩‍👩‍👧 –"
+        let text = "\(line)\r\nsecond\n\nthird\n"
+        #expect(sent(pasting: text, bracketed: true, enhancedKeys: enhancedKeys) == "\u{1B}[200~\(text)\u{1B}[201~")
+        #expect(sent(pasting: text, bracketed: false, enhancedKeys: enhancedKeys) == "\(line)\rsecond\r\rthird\r")
     }
 
     @Test func droppedFilesArriveAsPathsTheShellReadsBack() throws {
@@ -116,12 +119,13 @@ struct TerminalPasteTests {
         #expect(view.scrollPosition == 1 && input.scrolls > 0, "The scroll bar fades only when Drum hears about scrolling")
     }
 
-    @Test(arguments: [false, true])
-    func pasteForgetsAnUnfinishedKeyInEnhancedKeyboardMode(pasting: Bool) throws {
+    /// - Parameter bracketed: Nil is no paste at all.
+    @Test(arguments: [nil, false, true] as [Bool?])
+    func pasteForgetsAnUnfinishedKeyInEnhancedKeyboardMode(bracketed: Bool?) throws {
         let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
         let input = SentInput()
         view.terminalDelegate = input
-        view.feed(text: "\u{1B}[?2004h\u{1B}[=24u")
+        view.feed(text: "\u{1B}[?2004\(bracketed == true ? "h" : "l")\u{1B}[=24u")
         // Command keeps the key from inserting text, so it stays unfinished,
         // like one an input method is still composing.
         let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
@@ -129,13 +133,13 @@ struct TerminalPasteTests {
                                                charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
         view.keyDown(with: key)
         view.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
-        if pasting {
+        if let bracketed {
             paste("text", into: view)
-            #expect(input.text.hasSuffix("\u{1B}[200~text\u{1B}[201~") && !view.hasMarkedText())
+            #expect(input.text.hasSuffix(bracketed ? "\u{1B}[200~text\u{1B}[201~" : "text") && !view.hasMarkedText())
         }
         input.bytes = []
         view.insertText("é", replacementRange: NSRange(location: NSNotFound, length: 0))
-        #expect(input.text.contains("[97") == !pasting, "\(input.text.debugDescription)")
+        #expect(bracketed == nil ? input.text.contains("[97") : input.text == "\u{1B}[0;;233u", "\(input.text.debugDescription)")
     }
 }
 
