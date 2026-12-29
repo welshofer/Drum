@@ -10,6 +10,9 @@ struct RootView: View {
             Color.black
             if state.isPoweredOn {
                 CRTStage()
+                    .overlay(alignment: state.terminal.search.isAtBottom ? .bottomTrailing : .topTrailing) {
+                        if state.terminal.search.isPresented { FindBar(search: state.terminal.search).padding(12) }
+                    }
                     .transition(PowerOnTransition.asymmetric(tint: state.crt.phosphor.swiftUIColor,
                                                             reduceMotion: reduceMotion))
             }

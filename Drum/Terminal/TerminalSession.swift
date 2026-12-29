@@ -14,6 +14,7 @@ import SwiftTerm
 final class TerminalSession {
     let view: DrumTerminalView
     let mirror = TerminalMirror()
+    let search: TerminalSearch
 
     private(set) var title = "Drum"
     private(set) var isRunning = false
@@ -55,6 +56,8 @@ final class TerminalSession {
         self.launch = launch
         self.restartDelay = restartDelay
         view = DrumTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 300))
+        search = TerminalSearch(view: view)
+        view.search = search
         view.session = self
         view.processDelegate = self
         view.optionAsMetaKey = true

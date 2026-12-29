@@ -18,6 +18,18 @@ struct DrumApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(after: .pasteboard) {
+                let search = delegate.state.terminal.search
+                Divider()
+                Button("Find…") { search.present() }
+                    .keyboardShortcut("f", modifiers: .command)
+                Button("Find Next") { search.findNewer() }
+                    .keyboardShortcut("g", modifiers: .command)
+                    .disabled(search.term.isEmpty)
+                Button("Find Previous") { search.findOlder() }
+                    .keyboardShortcut("g", modifiers: [.command, .shift])
+                    .disabled(search.term.isEmpty)
+            }
+            CommandGroup(after: .pasteboard) {
                 Toggle("Use Option as Meta Key", isOn: Bindable(delegate.state).optionAsMeta)
                     .keyboardShortcut("o", modifiers: [.option, .command])
                 Button("Clear to Start") { delegate.state.terminal.clearToStart() }

@@ -63,6 +63,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Cursor:** programs choose its shape and whether it blinks. The Mac setting Prefer non-blinking cursor keeps the shape and stops the blinking, also when it changes while Drum runs.
 
+**Find:** Edit → Find (⌘F) shows a find bar above the picture in both rendering modes. It searches the screen and the scrollback in any case, joins wrapped lines, and starts with the selected text or the latest match. ⌘G and ⌘⇧G, or Return and Shift-Return in the bar, move through the matches; Escape returns typing to the terminal with the match selected. While the bar is open, the count follows the output, and the bar moves to the bottom when it would cover the match. In a full-screen program it searches that program's screen.
+
 **Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
 
 ## 3. Window

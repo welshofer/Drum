@@ -26,7 +26,7 @@ final class TerminalLineTexts {
     }
 }
 
-private extension BufferLine {
+extension BufferLine {
     /// The whole line without trailing blanks, or all of it before `column`.
     func accessibilityText(in terminal: Terminal, before column: Int? = nil) -> String {
         translateToString(trimRight: column == nil, endCol: column.map { min(max($0, 0), terminal.cols) } ?? -1,

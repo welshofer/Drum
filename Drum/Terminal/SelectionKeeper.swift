@@ -22,6 +22,8 @@ import SwiftTerm
     private(set) var isWriting = false
     private var watching: Task<Void, Never>?
     private var misses = 0
+    /// Counts the selections, so that one can be told from the next.
+    private(set) var selections = 0
     /// Tests replace this.
     var isMouseDown: () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
 
@@ -73,6 +75,7 @@ import SwiftTerm
         if selection.active, isWriting || isMouseDown() && isInItsPlace { return }
         selected = nil
         misses = 0
+        selections += 1
     }
 
     /// Ends the selection when it held other text twice in a row. Many programs
@@ -116,7 +119,7 @@ import SwiftTerm
         return lastLines(selected.onScreen.count) != selected.onScreen
     }
 
-    private var range: (first: Position, last: Position) {
+    var range: (first: Position, last: Position) {
         let (start, end) = (selection.start, selection.end)
         return Position.compare(start, end) == .after ? (end, start) : (start, end)
     }

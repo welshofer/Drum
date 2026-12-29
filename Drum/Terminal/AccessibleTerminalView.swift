@@ -8,6 +8,8 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     private let lineTexts = TerminalLineTexts()
     private var selectionIsAlternate = false
     private(set) lazy var keeper = SelectionKeeper(terminal: getTerminal(), selection: selection)
+    weak var search: TerminalSearch?
+    var searchText: TerminalSearchText { TerminalSearchText(terminal: getTerminal(), texts: lineTexts) }
     private var snapshot: TerminalAccessibilitySnapshot {
         TerminalAccessibilitySnapshot(terminal: getTerminal(), selection: selection, texts: lineTexts)
     }
@@ -146,8 +148,15 @@ class AccessibleTerminalView: LocalProcessTerminalView {
         terminal.buffer.savedY = savedRow
     }
 
+    /// Another window size or font size can cut off more or less of each line.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        search?.countAgainSoon()
+    }
+
     override func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {
         super.rangeChanged(source: source, startY: startY, endY: endY)
+        search?.countAgainSoon()
         NSAccessibility.post(element: self, notification: .valueChanged)
         NSAccessibility.post(element: self, notification: .selectedTextChanged)
     }
@@ -174,6 +183,7 @@ class AccessibleTerminalView: LocalProcessTerminalView {
                 return selection.setSelection(start: selection.start, end: selection.end)
             }
         }
+        search?.countAgainSoon()
         NSAccessibility.post(element: self, notification: .selectedTextChanged)
     }
 }
