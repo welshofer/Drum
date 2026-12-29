@@ -141,6 +141,16 @@ test "images keep their place as the screen scrolls and stay inside the glass" {
     assert j.len() == 1 && (j[0].1, j[0].3) == (0.0, 1.0)
 }
 
+test "the atlas starts small and grows until the screen fits" {
+    let p = pane("abc")
+    let _ = p.draw(0.0)
+    assert p.atlas.side == 512
+    let _ = p.arrange(Size { w: 2056.0, h: 940.0 }, 1.0, Cell { w: 100, h: 200 })
+    p.feed("defghijklmn", 0.0)
+    let f = p.draw(0.0)
+    assert p.atlas.side == 1024 && !f.overflow && boxes(f, GLYPH).len() == 14
+}
+
 test "an overflowing atlas is cleared and the frame drawn again" {
     let p = pane("abc")
     let _ = p.draw(0.0)

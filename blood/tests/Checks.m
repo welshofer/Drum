@@ -113,7 +113,9 @@ int main(void) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         __attribute__((objc_precise_lifetime)) DRMApp *app = [[DRMApp alloc] initWithDefaults:defaults];
         NSApp.delegate = app;
+        double start = DRMNow();
         [NSApp finishLaunching];
+        printf("      launching took %.0f ms\n", (DRMNow() - start) * 1000);
         Wait(1.2);
         DRMTerminalView *view = app.terminal;
         DRMCore *core = app.core;

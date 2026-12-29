@@ -32,7 +32,14 @@ jobs:
       - name: Metal Toolchain
         run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - run: blood pkg fetch
+      # The runner asks apps to move less, which stops the wobble that has to be measured.
+      - name: Let apps move
+        run: |
+          defaults write com.apple.universalaccess reduceMotion -bool false || sudo defaults write com.apple.universalaccess reduceMotion -bool false || true
+          defaults write com.apple.Accessibility ReduceMotionEnabled -bool false || true
       # SwiftTerm's plugin only writes its own version into a source file; reviewed at the locked revision.
       - run: tests/compare/compare.sh
         env:
           PLUGINS: -skipPackagePluginValidation
+          DRUM_COMPARE_DETAILS: 1
+          DRUM_COMPARE_RETINA: 1

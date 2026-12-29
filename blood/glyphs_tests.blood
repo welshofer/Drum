@@ -23,6 +23,7 @@ test "a cluster is drawn once and found again" {
 
 test "a full atlas says so instead of overlapping" {
     let a = Atlas.new()
+    a.side = 2048
     a.reset(Cell { w: 500, h: 500 })
     let got: u64 = 0
     for i in 0..20 { if a.glyph("g$i", 0, 1).is_some() { got += 1 } }

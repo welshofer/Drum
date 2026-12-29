@@ -2,7 +2,8 @@
 /// exactly at cell edges; the host only rasterizes font text into the slot it is given.
 namespace drum
 
-pub const ATLAS_SIDE: u64 = 2048
+/// A page of text at Retina scale fits the first size; a screen of emoji and box drawing may need the last.
+pub const ATLAS_SIDES: [u32; 3] = [512, 1024, 2048]
 /// A cluster longer than this is a program misbehaving, not a character.
 pub const MAX_CLUSTER: u64 = 96
 
@@ -36,6 +37,8 @@ pub fn Cell.pad(c: Cell) -> u32 { std.num.max(2, c.h / 6) }
 
 pub struct Atlas {
     pub cell: Cell = Cell {}
+    /// How wide and tall the texture is, in pixels.
+    pub side: u32 = 512
     /// The host clears its texture when this changes.
     pub generation: u64 = 1
     pub jobs: Vec<Job> = []
@@ -56,6 +59,13 @@ pub fn Atlas.reset(mut a: Atlas, cell: Cell) {
     a.ascii = Vec.filled(512, .None)
     a.x = 0
     a.y = 0
+}
+
+/// Room for more, or the same room emptied once it is as large as it gets.
+pub fn Atlas.grow(mut a: Atlas) {
+    if a.side < ATLAS_SIDES[ATLAS_SIDES.len() - 1] { a.side *= 2 }
+    let cell = a.cell
+    a.reset(cell)
 }
 
 /// The slot for a cluster, queueing its drawing the first time. `None` when the atlas is full.
@@ -102,7 +112,7 @@ priv fn Atlas.place(mut a: Atlas, cells: u64) -> Option<Slot> {
     let pad = a.cell.pad()
     let w = a.cell.w * cells.to_u32() + pad * 2
     let h = a.cell.h + pad * 2
-    let side = ATLAS_SIDE.to_u32()
+    let side = a.side
     if w > side || h > side { return .None }
     if a.x + w > side {
         a.x = 0

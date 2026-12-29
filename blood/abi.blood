@@ -223,6 +223,10 @@ pub fn abi_glow(h: u64, now: f64, mut out: [f32]) -> u64 {
     }
 }
 
+/// How wide and tall the atlas texture has to be.
+@export("drum_atlas_side")
+pub fn abi_atlas_side(h: u64) -> u32 { std.hot.with_box<App, u32>(h) { a => a.pane.atlas.side } }
+
 /// Changes when the atlas texture must be cleared.
 @export("drum_atlas")
 pub fn abi_atlas(h: u64) -> u64 { std.hot.with_box<App, u64>(h) { a => a.pane.atlas.generation } }
@@ -384,14 +388,14 @@ pub fn abi_sound_failed(h: u64, what: [u8]) {
 // VoiceOver, counted in UTF-16 units.
 
 /// `out` gets the text's length, the selection's start and length, the visible start and
-/// length, the caret's line and the number of lines.
+/// length, the caret's line, the number of lines and a number that changes with the text.
 @export("drum_access")
 pub fn abi_access(h: u64, mut out: [u64]) {
-    if out.len() < 7 { return }
+    if out.len() < 8 { return }
     std.hot.with_box_mut<App, ()>(h) { mut a =>
         a.refresh_access()
-        let x = [a.access.length, a.access.selected.at, a.access.selected.length, a.access.visible.at, a.access.visible.length, a.access.caret_line, a.access.lines.len()]
-        for i in 0..7 { out[i] = x[i] }
+        let x = [a.access.length, a.access.selected.at, a.access.selected.length, a.access.visible.at, a.access.visible.length, a.access.caret_line, a.access.lines.len(), a.access.revision]
+        for i in 0..8 { out[i] = x[i] }
     }
 }
 

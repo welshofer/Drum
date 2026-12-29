@@ -20,11 +20,22 @@ pub fn scalar_text(cp: u32) -> str {
     b.into_str_lossy()
 }
 
-pub fn cell_at(s: vt.Screen, row: u64, col: u64) -> vt.Cell {
-    if row >= s.pages.total_rows || col >= s.cols { return vt.Cell.empty() }
+/// Where a row's cells are, for reading many of them: finding the row is most of the work.
+@derive(Copy)
+pub struct RowAt { priv page: u64, priv offset: u64, priv cols: u64 }
+
+pub fn row_at(s: vt.Screen, row: u64) -> RowAt {
+    if row >= s.pages.total_rows { return RowAt { page: 0, offset: 0, cols: 0 } }
     let at = s.pages.locate(row)
-    vt.Cell.from_raw(std.buf.get<u64>(s.pages.pages[at.page_id.to_u64()].cells, at.cell_off + col))
+    RowAt { page: at.page_id.to_u64(), offset: at.cell_off, cols: s.cols }
 }
+
+pub fn RowAt.cell(r: RowAt, s: vt.Screen, col: u64) -> vt.Cell {
+    if col >= r.cols { return vt.Cell.empty() }
+    vt.Cell.from_raw(std.buf.get<u64>(s.pages.pages[r.page].cells, r.offset + col))
+}
+
+pub fn cell_at(s: vt.Screen, row: u64, col: u64) -> vt.Cell { row_at(s, row).cell(s, col) }
 
 pub fn style_of(s: vt.Screen, row: u64, c: vt.Cell) -> vt.Style {
     let at = s.pages.locate(row)
@@ -60,8 +71,9 @@ pub fn push_cell(s: vt.Screen, row: u64, c: vt.Cell, mut out: std.bytes.Bytes) {
 /// One past the last column that holds something other than blank space.
 pub fn row_end(s: vt.Screen, row: u64) -> u64 {
     let end = s.cols
+    let r = row_at(s, row)
     while end > 0 {
-        let c = cell_at(s, row, end - 1)
+        let c = r.cell(s, end - 1)
         if c.width_bits() == vt.WIDE_TAIL { return end }
         let cp = scalar_of(s, row, c)
         if cp != 0 && cp != 32 { return end }
@@ -73,8 +85,9 @@ pub fn row_end(s: vt.Screen, row: u64) -> u64 {
 /// One past the last column that a program has put something in, spaces included.
 pub fn row_length(s: vt.Screen, row: u64) -> u64 {
     let end = s.cols
+    let r = row_at(s, row)
     while end > 0 {
-        let c = cell_at(s, row, end - 1)
+        let c = r.cell(s, end - 1)
         if c.width_bits() == vt.WIDE_TAIL || scalar_of(s, row, c) != 0 { return end }
         end -= 1
     }
@@ -111,8 +124,9 @@ pub struct Line {
 pub fn Line.new() -> Line { Line { text: std.bytes.Bytes.new(), spots: [] } }
 
 pub fn Line.add(mut l: Line, s: vt.Screen, row: u64, from: u64, to: u64) {
+    let r = row_at(s, row)
     for col in from..to {
-        let c = cell_at(s, row, col)
+        let c = r.cell(s, col)
         if c.width_bits() == vt.WIDE_TAIL || c.width_bits() == vt.WIDE_HEAD { continue }
         let start = l.text.len()
         push_cell(s, row, c, mut l.text)

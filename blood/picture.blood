@@ -21,7 +21,7 @@ pub struct Picture { pub image: u32, pub version: u64 }
 pub struct Frame {
     pub quads: Vec<f32>
     pub pictures: Vec<Picture> = []
-    /// The atlas filled up part-way; the caller clears it and draws again.
+    /// The atlas filled up part-way; the caller makes room and draws again.
     pub overflow: bool = false
 }
 
@@ -145,12 +145,13 @@ priv fn Pane.grid(p: Pane) -> Grid {
     }
 }
 
-/// Draw everything. Twice at most: a full atlas is cleared and the frame starts over.
+/// Draw everything. When the atlas is full it grows, or is cleared at its largest, and the frame starts over.
 pub fn Pane.draw(mut p: Pane, now: f64) -> Frame {
     let f = Frame.new()
     p.paint(mut f, now)
-    if f.overflow {
-        p.atlas.reset(p.cell)
+    for _ in 0..ATLAS_SIDES.len() {
+        if !f.overflow { break }
+        p.atlas.grow()
         f = Frame.new()
         p.paint(mut f, now)
     }
@@ -196,10 +197,11 @@ priv fn Pane.paint_backs(mut p: Pane, mut f: Frame, g: Grid) {
         let color: Option<Rgba> = .None
         let style_id: u16 = 0
         let back: Option<Rgba> = .None
+        let r = row_at(s, abs)
         for col in 0..g.cols + 1 {
             let here: Option<Rgba> = .None
             if col < g.cols {
-                let c = cell_at(s, abs, col)
+                let c = r.cell(s, col)
                 if c.style_id() != 0 || c.tag() is .BgPalette || c.tag() is .BgRgb {
                     if c.style_id() != style_id || c.style_id() == 0 {
                         back = p.ink(style_of(s, abs, c)).back
@@ -245,8 +247,9 @@ priv fn Pane.paint_text(mut p: Pane, mut f: Frame, g: Grid, row: u64, now: f64) 
     let st = vt.Style.default()
     let plain = p.ink(st)
     let ink = plain
+    let r = row_at(s, abs)
     for col in 0..std.num.max(end, styled_end(s, abs, end)) {
-        let c = cell_at(s, abs, col)
+        let c = r.cell(s, col)
         if c.width_bits() == vt.WIDE_TAIL { continue }
         if c.style_id() != last_id {
             last_id = c.style_id()
@@ -281,8 +284,9 @@ priv fn Pane.paint_text(mut p: Pane, mut f: Frame, g: Grid, row: u64, now: f64) 
 /// Underlined or struck spaces past the last letter still show their line.
 priv fn styled_end(s: vt.Screen, row: u64, from: u64) -> u64 {
     let end = s.cols
+    let r = row_at(s, row)
     while end > from {
-        let c = cell_at(s, row, end - 1)
+        let c = r.cell(s, end - 1)
         if c.style_id() != 0 {
             let st = style_of(s, row, c)
             if st.underline() != .None || st.has_attr(vt.ATTR_STRIKE) || st.has_attr(vt.ATTR_OVERLINE) { return end }

@@ -69,6 +69,9 @@ priv fn bundle(name: str, entry: str, identity: str) -> str needs { std.sys.Proc
     args.push("-o")
     args.push(out.clone())
     let _ = run("/usr/bin/xcrun", args)?
+    // The names inside are only for reading crash reports, so they stay beside the app.
+    copy(out, "target/$name-symbols")?
+    let _ = run("/usr/bin/xcrun", ["strip", "-x", out.clone()])?
     let sign: Vec<str> = if identity.is_empty() { ["--force", "--sign", "-", app.clone()] } else {
         ["--force", "--options", "runtime", "--timestamp", "--sign", identity.clone(), app.clone()]
     }

@@ -20,6 +20,8 @@ static uint32_t Mods(NSEventModifierFlags f) {
     NSTimer *_timer;
     NSString *_marked;
     NSRange _markedSelection;
+    NSString *_accessText;
+    uint64_t _accessRevision;
     NSArray *_observers;
 }
 
@@ -373,12 +375,22 @@ static uint32_t Mods(NSEventModifierFlags f) {
 
 // VoiceOver sees one read-only text area holding the whole session. The picture is decoration.
 
-typedef struct { uint64_t length, selected, selectedLength, visible, visibleLength, caretLine, lines; } Access;
+typedef struct { uint64_t length, selected, selectedLength, visible, visibleLength, caretLine, lines, revision; } Access;
 
 - (Access)access {
     Access a = {0};
     drum_access(_core.app, (uint64_t *)&a, sizeof a / sizeof(uint64_t));
     return a;
+}
+
+/// One question from VoiceOver leads to many more, so the text is fetched once for each change.
+- (NSString *)accessText {
+    Access a = self.access;
+    if (!_accessText || a.revision != _accessRevision) {
+        _accessText = [_core text:@"access"];
+        _accessRevision = a.revision;
+    }
+    return _accessText;
 }
 
 - (void)announce {
@@ -389,7 +401,7 @@ typedef struct { uint64_t length, selected, selectedLength, visible, visibleLeng
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityTextAreaRole; }
 - (NSString *)accessibilityLabel { return @"Terminal"; }
-- (id)accessibilityValue { return [_core text:@"access"]; }
+- (id)accessibilityValue { return self.accessText; }
 - (NSInteger)accessibilityNumberOfCharacters { return (NSInteger)self.access.length; }
 - (NSRange)accessibilitySelectedTextRange { Access a = self.access; return NSMakeRange(a.selected, a.selectedLength); }
 - (NSArray<NSValue *> *)accessibilitySelectedTextRanges { return @[[NSValue valueWithRange:self.accessibilitySelectedTextRange]]; }
@@ -398,7 +410,7 @@ typedef struct { uint64_t length, selected, selectedLength, visible, visibleLeng
 - (NSInteger)accessibilityInsertionPointLineNumber { return (NSInteger)self.access.caretLine; }
 
 - (nullable NSString *)accessibilityStringForRange:(NSRange)range {
-    NSString *text = [_core text:@"access"];
+    NSString *text = self.accessText;
     if (range.location > text.length || range.length > text.length - range.location) return nil;
     return [text substringWithRange:range];
 }
@@ -420,7 +432,7 @@ typedef struct { uint64_t length, selected, selectedLength, visible, visibleLeng
 }
 
 - (NSRange)accessibilityRangeForIndex:(NSInteger)index {
-    NSString *text = [_core text:@"access"];
+    NSString *text = self.accessText;
     if (index < 0 || (NSUInteger)index >= text.length) return NSMakeRange((NSUInteger)index == text.length ? text.length : NSNotFound, 0);
     return [text rangeOfComposedCharacterSequenceAtIndex:(NSUInteger)index];
 }

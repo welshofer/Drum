@@ -16,17 +16,23 @@ pub struct Access {
     pub revision: u64 = 0
 }
 
-priv fn utf16(s: str) -> u64 {
-    let n: u64 = 0
-    for c in s.chars() { n += if c > 0xffff { 2 } else { 1 } }
-    n
-}
-
-/// Cells `0..to` of a row as text, blanks included, wide characters once.
-priv fn row_text(s: vt.Screen, row: u64, to: u64) -> str {
-    let l = Line.new()
-    l.add(s, row, 0, to)
-    l.str()
+/// Adds cells `0..to` of a row as text, blanks included, wide characters once. The answer is how
+/// many UTF-16 units that was.
+priv fn push_row(s: vt.Screen, row: u64, to: u64, mut out: std.bytes.Bytes) -> u64 {
+    let units: u64 = 0
+    let r = row_at(s, row)
+    for col in 0..to {
+        let c = r.cell(s, col)
+        if c.width_bits() == vt.WIDE_TAIL || c.width_bits() == vt.WIDE_HEAD { continue }
+        let start = out.len()
+        push_cell(s, row, c, mut out)
+        for i in start..out.len() {
+            // One for each character's first byte, and two when it takes four bytes.
+            let b = out.byte(i)
+            if b < 0x80 || b >= 0xc0 { units += if b >= 0xf0 { 2 } else { 1 } }
+        }
+    }
+    units
 }
 
 pub fn Access.of(t: vt.Terminal, revision: u64) -> Access {
@@ -43,11 +49,9 @@ pub fn Access.of(t: vt.Terminal, revision: u64) -> Access {
         let end = row_end(s, row)
         // The cursor can sit beyond the text; the blanks before it are part of the line.
         if row == caret_row { end = std.num.max(end, caret_col) }
-        let line = row_text(s, row, end)
-        let n = utf16(line)
-        a.lines.push(TextRange { at: a.length, length: n })
-        out.push_str(line)
-        a.length += n
+        let at = a.length
+        a.length += push_row(s, row, end, mut out)
+        a.lines.push(TextRange { at, length: a.length - at })
     }
     a.text = out.into_str_lossy()
     a.caret_line = caret_row
@@ -67,7 +71,8 @@ pub fn Access.of(t: vt.Terminal, revision: u64) -> Access {
 
 priv fn Access.offset(a: Access, s: vt.Screen, row: u64, col: u64) -> u64 {
     if row >= a.lines.len() { return a.length }
-    a.lines[row].at + std.num.min(utf16(row_text(s, row, std.num.min(col, s.cols))), a.lines[row].length)
+    let before = std.bytes.Bytes.new()
+    a.lines[row].at + std.num.min(push_row(s, row, std.num.min(col, s.cols), mut before), a.lines[row].length)
 }
 
 pub fn Access.line_at(a: Access, index: u64) -> u64 {

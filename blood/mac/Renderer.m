@@ -2,7 +2,7 @@
 #import <ImageIO/ImageIO.h>
 #import <Metal/Metal.h>
 
-enum { AtlasSide = 2048, QuadFloats = 16, UniformFloats = 28, MaxRows = 1000 };
+enum { QuadFloats = 16, UniformFloats = 28, MaxRows = 1000 };
 enum { FrameQuads = 1, FrameGlow = 2, FrameDark = 4 };
 
 @implementation DRMRenderer {
@@ -74,7 +74,8 @@ enum { FrameQuads = 1, FrameGlow = 2, FrameDark = 4 };
     uint64_t generation = drum_atlas(_core.app);
     if (!_atlas || generation != _generation) {
         // A frame still on the GPU keeps the old texture.
-        _atlas = [self texture:AtlasSide by:AtlasSide format:MTLPixelFormatRGBA8Unorm drawn:NO];
+        NSUInteger side = drum_atlas_side(_core.app);
+        _atlas = [self texture:side by:side format:MTLPixelFormatRGBA8Unorm drawn:NO];
         _generation = generation;
     }
     uint32_t job[7];

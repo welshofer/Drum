@@ -155,13 +155,13 @@ int main(int argc, char **argv) {
     }
     now = moment >= 0 ? 100 + moment : 200;
     uint32_t flags = drum_draw(app, now);
-    image atlas(2048, 2048);
+    image atlas(drum_atlas_side(app), drum_atlas_side(app));
     uint32_t job[7];
     while (uint32_t kind = drum_job(app, job, 7)) {
         std::string body = take(app, job[6]);
         if (kind == 1) font.draw(atlas, job, body);
         else for (uint32_t y = 0; y < job[3]; y++) for (uint32_t x = 0; x < job[2]; x++) {
-            atlas.px[size_t(job[1] + y) * 2048 + job[0] + x].y = uint8_t(body[y * job[2] + x]) / 255.0f;
+            atlas.px[size_t(job[1] + y) * atlas.w + job[0] + x].y = uint8_t(body[y * job[2] + x]) / 255.0f;
         }
     }
     Tube tube;

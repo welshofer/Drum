@@ -151,12 +151,12 @@ func windowServerTime() -> Double {
     return text.split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) }
 }
 
-func windowIsUp(_ pid: pid_t) -> Bool {
+func windowSize(_ pid: pid_t) -> (Double, Double)? {
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    return windows.contains {
-        guard $0[kCGWindowOwnerPID as String] as? pid_t == pid, let bounds = $0[kCGWindowBounds as String] as? [String: Double] else { return false }
-        return (bounds["Height"] ?? 0) > 200
+    for w in windows where w[kCGWindowOwnerPID as String] as? pid_t == pid {
+        if let b = w[kCGWindowBounds as String] as? [String: Double], let wide = b["Width"], let high = b["Height"], high > 200 { return (wide, high) }
     }
+    return nil
 }
 
 func bytes(of folder: URL) -> [(String, Int)] {
@@ -175,11 +175,6 @@ final class Session {
     var pid: pid_t { app.processIdentifier }
 
     init(_ bundle: URL, folder: URL, settings: [String: String]) async throws {
-        let domain = Bundle(url: bundle)!.bundleIdentifier!
-        try run("/usr/bin/defaults", ["delete", domain], quiet: true)
-        for (key, json) in settings {
-            try run("/usr/bin/defaults", ["write", domain, "drum." + key, "-data", json.utf8.map { String(format: "%02x", $0) }.joined()])
-        }
         let toShell = folder.path + "/commands", fromShell = folder.path + "/answers"
         for pipe in [toShell, fromShell] { unlink(pipe); mkfifo(pipe, 0o600) }
         // Open for both directions, so neither side waits for the other to open its end.
@@ -187,13 +182,15 @@ final class Session {
         answers = fdopen(open(fromShell, O_RDWR), "r")
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
+        // Settings given at launch win over saved ones, and both apps read theirs under the same names.
+        configuration.arguments = settings.flatMap { ["-drum." + $0, "<" + $1.utf8.map { String(format: "%02x", $0) }.joined() + ">"] }
         configuration.environment = ["HOME": folder.path, "ZDOTDIR": folder.path]
         let start = now()
         let opened = try await NSWorkspace.shared.openApplication(at: bundle, configuration: configuration)
         app = opened
         var seen = 0.0
         while now() - start < 20 {
-            if windowIsUp(opened.processIdentifier) { seen = now() - start; break }
+            if windowSize(opened.processIdentifier) != nil { seen = now() - start; break }
             usleep(1000)
         }
         window = seen
@@ -204,7 +201,7 @@ final class Session {
         let parts = line.split(separator: " ").compactMap { Double($0) }
         (shell, answering) = (parts[0] - start, parts[1] - start)
         (columns, rows) = (Int(parts[2]), Int(parts[3]))
-        guard seen > 0 else { throw Failure(description: "no window from \(domain)") }
+        guard seen > 0 else { throw Failure(description: "no window from \(bundle.lastPathComponent)") }
     }
 
     func ask(_ command: String) throws -> [Double] {
@@ -241,29 +238,36 @@ struct Samples {
     }
 }
 
+/// With DRUM_COMPARE_DETAILS set, where the memory goes is printed too.
+let details = ProcessInfo.processInfo.environment["DRUM_COMPARE_DETAILS"] != nil
+
 func rest(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(seconds)) }
 
 func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: inout Samples) async throws {
     let short = "500", long = "10000"
     var s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{}", "scrollback": short])
-    samples.add("Launch: window on screen, s", name, s.window)
-    samples.add("Launch: shell started, s", name, s.shell)
-    samples.add("Launch: terminal answering, s", name, s.answering)
     samples.add("Columns", name, Double(s.columns))
     samples.add("Rows", name, Double(s.rows))
     try await rest(4)
+    let size = windowSize(s.pid) ?? (0, 0)
+    samples.add("Window width, points", name, size.0)
+    samples.add("Window height, points", name, size.1)
     samples.add("Memory after launch, MB", name, try usage(s.pid).footprint)
+    if details { print("\n== \(name) after launch\n" + (try run("/usr/bin/footprint", ["\(s.pid)"], quiet: true))) }
     var (app, server) = try await s.busy { try await rest(6) }
     samples.add("CPU, at a prompt with wobble, %", name, app)
     samples.add("CPU of the window server at a prompt with wobble, %", name, server)
     (app, server) = try await s.busy { _ = try s.ask("dashboard 6") }
     samples.add("CPU, 30 full screens a second with wobble, %", name, app)
     samples.add("CPU of the window server, 30 full screens a second, %", name, server)
+    let before = try usage(s.pid).cpu
     samples.add("Plain output, 16 MB, s", name, try s.ask("plain 16000000")[0])
+    samples.add("Processor time for that, s", name, try usage(s.pid).cpu - before)
     samples.add("Coloured output, 8 MB, s", name, try s.ask("colour 8000000")[0])
     try await rest(3)
     samples.add("Memory after output, 500 lines kept, MB", name, try usage(s.pid).footprint)
     samples.add("Most memory used, 500 lines kept, MB", name, try usage(s.pid).peak)
+    if details { print("\n== \(name) after output\n" + (try run("/usr/bin/footprint", ["\(s.pid)"], quiet: true))) }
     try await s.end()
 
     s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{\"animated\":false}", "scrollback": long])
@@ -289,6 +293,18 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
 func median(_ v: [Double]) -> Double { let s = v.sorted(); return s.isEmpty ? 0 : (s[(s.count - 1) / 2] + s[s.count / 2]) / 2 }
 func short(_ v: Double) -> String { v >= 100 ? String(format: "%.0f", v) : v >= 10 ? String(format: "%.1f", v) : String(format: "%.2f", v) }
 
+/// Moves the main display to a mode with two pixels to a point, if it has one, until this program ends.
+func retina() {
+    let display = CGMainDisplayID(), every = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
+    let modes = CGDisplayCopyAllDisplayModes(display, every) as? [CGDisplayMode] ?? []
+    for m in modes { print("mode \(m.width)x\(m.height) points, \(m.pixelWidth)x\(m.pixelHeight) pixels") }
+    guard let best = modes.filter({ $0.pixelWidth == $0.width * 2 }).max(by: { $0.width < $1.width }) else { return print("no Retina mode") }
+    var change: CGDisplayConfigRef?
+    CGBeginDisplayConfiguration(&change)
+    CGConfigureDisplayWithDisplayMode(change, display, best, nil)
+    print("Retina mode: \(CGCompleteDisplayConfiguration(change, .forAppOnly) == .success)")
+}
+
 func measure(_ arguments: [String]) async throws {
     let out = URL(fileURLWithPath: arguments[0])
     let rounds = arguments.last.flatMap(Int.init) ?? 5
@@ -305,11 +321,11 @@ func measure(_ arguments: [String]) async throws {
         let parts = pair.split(separator: "=", maxSplits: 1).map(String.init), name = parts[0]
         let copy = folder.appendingPathComponent("\(name).app")
         try FileManager.default.copyItem(at: URL(fileURLWithPath: parts[1]), to: copy)
-        let files = bytes(of: copy), program = "Contents/MacOS/" + (Bundle(url: copy)!.executableURL!.lastPathComponent)
+        let files = bytes(of: copy.resolvingSymlinksInPath()), program = "Contents/MacOS/" + (Bundle(url: copy)!.executableURL!.lastPathComponent)
         let stripped = folder.appendingPathComponent("stripped-\(name)").path
         try run("/usr/bin/strip", ["-x", "-o", stripped, copy.appendingPathComponent(program).path], quiet: true)
         let small = (try? FileManager.default.attributesOfItem(atPath: stripped)[.size] as? Int) ?? 0
-        let total = files.reduce(0) { $0 + $1.1 }, binary = files.first { $0.0 == program }?.1 ?? 0
+        let total = files.reduce(0) { $0 + $1.1 }, binary = files.first { $0.0.hasSuffix(program) }?.1 ?? 0
         size[name] = ["app": total, "program": binary, "program_without_local_symbols": small, "files": Dictionary(uniqueKeysWithValues: files)] as [String: Any]
         table += "| \(name) | \(total) | \(binary) | \(small) |\n"
         try run("/usr/bin/plutil", ["-replace", "CFBundleIdentifier", "-string", "com.welshofer.Drum.Compare.\(name)", copy.path + "/Contents/Info.plist"])
@@ -317,6 +333,7 @@ func measure(_ arguments: [String]) async throws {
         apps.append((name, copy))
     }
 
+    if ProcessInfo.processInfo.environment["DRUM_COMPARE_RETINA"] != nil { retina() }
     var first = Samples(), samples = Samples()
     for (name, bundle) in apps {
         let s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{}"])
@@ -325,6 +342,14 @@ func measure(_ arguments: [String]) async throws {
     }
     for n in 0..<rounds {
         // Taking turns at going first evens out whatever drifts.
+        for _ in 0..<4 {
+            for (name, bundle) in n % 2 == 0 ? apps : apps.reversed() {
+                let s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{}"])
+                samples.add("Launch: window on screen, s", name, s.window)
+                samples.add("Launch: terminal answering, s", name, s.answering)
+                try await s.end()
+            }
+        }
         for (name, bundle) in n % 2 == 0 ? apps : apps.reversed() {
             try await measureOnce(name, bundle, folder, into: &samples)
             print("round \(n + 1) of \(rounds): \(name) done")
