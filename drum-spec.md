@@ -81,6 +81,8 @@ Use the single `Window` scene with a standard dark title bar, normal resizing, z
 
 The title is the one that a program sets, or Drum. The shell's current folder follows it, with a tilde for the home folder; of a long path only the end is shown. Drum looks for the folder after output and when another program comes to the front. It shows no folder icon there, because macOS would read the folder for it, and a network volume may not answer.
 
+Help → Drum Help (⌘?) opens the README's section on using Drum in the browser.
+
 Read `@Environment(\.displayScale)` at render time and pass the current scale into rendering settings; persisted scale is not authoritative. Capture uses the window's backing scale. Keep picture and input geometry aligned with shared bezel insets. Draw the image in the overlay of a flexible black stage so its captured size does not expand the window on each update.
 
 ## 4. The CRT shaders

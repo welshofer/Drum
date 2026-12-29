@@ -45,6 +45,10 @@ struct DrumApp: App {
                 Button("Reset Font Size") { delegate.state.resetFontZoom() }
                     .keyboardShortcut("0", modifiers: .command)
             }
+            CommandGroup(replacing: .help) {
+                Link("Drum Help", destination: URL(string: "https://github.com/welshofer/Drum#using-drum")!)
+                    .keyboardShortcut("?", modifiers: .command)
+            }
             CommandMenu("Tube") {
                 Button("Power Cycle") { delegate.state.cyclePower() }
                     .keyboardShortcut("r", modifiers: .command)

@@ -45,6 +45,13 @@ struct MainWindowTests {
         #expect(try await waitUntil { window.title == session.title && window.subtitle == session.subtitle })
     }
 
+    /// For an app without a help book, macOS's own item says that there is no help.
+    @Test func theHelpMenuHasHelp() throws {
+        let items = try #require(NSApp.mainMenu).items.compactMap(\.submenu).flatMap(\.items)
+        let help = try #require(items.first { $0.title == "Drum Help" })
+        #expect(help.action != #selector(NSApplication.showHelp(_:)) && help.keyEquivalent == "?")
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(10)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
