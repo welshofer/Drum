@@ -72,10 +72,19 @@ struct TerminalFolder: Equatable, Sendable {
         file = File(device: info.pvi_cdir.vip_vi.vi_stat.vst_dev, inode: info.pvi_cdir.vip_vi.vi_stat.vst_ino)
     }
 
-    /// The path, if a shell can start there and it still leads to this folder.
-    /// Of a very long path the system gives only the end, which could be another
-    /// one. A shell that could not enter would quietly start in Drum's own
-    /// folder. Asks the file system.
+    /// For the title bar, which cuts off the end of a long path. That is the part
+    /// that matters. Of a very long path the system leaves out the start, but what
+    /// it gives is still longer than this.
+    var name: String {
+        let home = NSHomeDirectory()
+        let name = (path == home || path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path).unicodeScalars
+        return name.count > Self.longestName ? "…" + String(name.suffix(Self.longestName)) : String(name)
+    }
+    static let longestName = 60
+
+    /// The path, if a shell can start there and it still leads to this folder:
+    /// the end of a very long path could be another one. A shell that could not
+    /// enter would quietly start in Drum's own folder. Asks the file system.
     var usablePath: String? {
         var status = stat()
         guard access(path, X_OK) == 0, stat(path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR else { return nil }

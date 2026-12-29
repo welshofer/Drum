@@ -29,6 +29,7 @@ struct RootView: View {
                 .accessibilityHidden(true)
         }
         .navigationTitle(state.terminal.title)
+        .navigationSubtitle(state.terminal.subtitle)
         // SwiftUI asks before it closes the window and before the app quits.
         .dismissalConfirmationDialog("A program is still running", shouldPresent: state.terminal.foreground.isBusy) {
             Button("Quit", role: .destructive) {}

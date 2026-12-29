@@ -9,6 +9,8 @@ final class TerminalForeground {
     /// A program other than the shell is in front, and would end with the terminal.
     private(set) var isBusy = false
     @ObservationIgnored private var watching: Task<Void, Never>?
+    /// Called after another program came to the front.
+    @ObservationIgnored var changed: () -> Void = {}
     /// Tests replace these.
     @ObservationIgnored var groupInFront: (Int32) -> pid_t = tcgetpgrp
     @ObservationIgnored var name: (pid_t) -> String = TerminalForeground.name(of:)
@@ -22,6 +24,7 @@ final class TerminalForeground {
         stop()
         watching = Task { [weak self] in
             var shellsName: String?
+            var before = (group: shell, program: "")
             while true {
                 try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(500))
                 guard !Task.isCancelled, let self else { return }
@@ -34,6 +37,8 @@ final class TerminalForeground {
                 let isShell = group == shell && (program == shellsName || Self.shells.contains(program))
                 let found = group > 0 && !isShell && !Self.outlasting.contains(program)
                 if isBusy != found { isBusy = found }
+                if (group, program) != before { changed() }
+                before = (group, program)
             }
         }
     }

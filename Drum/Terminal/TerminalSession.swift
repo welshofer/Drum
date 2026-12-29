@@ -18,12 +18,16 @@ final class TerminalSession {
     let search: TerminalSearch
 
     private(set) var title = "Drum"
+    /// The shell's folder.
+    private(set) var subtitle = "~"
     @ObservationIgnored private var titleChanges = 0
     private(set) var isRunning = false
     private(set) var launchError: String?
     private(set) var launchFailures = 0
     /// Where the system last saw the shell, or a folder that it reported since.
-    @ObservationIgnored private var folder: TerminalFolder?
+    @ObservationIgnored private var folder: TerminalFolder? {
+        didSet { if let folder { show(folder) } }
+    }
     @ObservationIgnored private var reports = 0
     @ObservationIgnored private var looking: Task<Void, Never>?
     /// Tests replace these.
@@ -70,6 +74,8 @@ final class TerminalSession {
         view.notifyUpdateChanges = true
         TerminalClipboardPolicy.install(on: view.getTerminal(), defaults: defaults)
         installColourResets()
+        // In `cd folder; make`, the shell may have moved without a word.
+        foreground.changed = { [weak self] in self?.noteOutput() }
     }
 
     // MARK: Shell
@@ -140,7 +146,9 @@ final class TerminalSession {
     }
 
     private func start(in path: String?) {
-        launch(view, path ?? NSHomeDirectory())
+        let path = path ?? NSHomeDirectory()
+        show(TerminalFolder(reported: path))
+        launch(view, path)
         isRunning = view.process.running
         if isRunning {
             launchFailures = 0
@@ -278,6 +286,10 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         self.title = title.isEmpty ? "Drum" : title
         titleChanges += 1
+    }
+
+    private func show(_ folder: TerminalFolder) {
+        if subtitle != folder.name { subtitle = folder.name }
     }
 
     func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {

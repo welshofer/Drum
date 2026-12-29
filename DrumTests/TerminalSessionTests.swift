@@ -198,15 +198,18 @@ struct TerminalSessionTests {
         view.send(txt: "\u{4}")
         try await wait { !foreground.isBusy }
         // One after the other, without a word.
-        view.send(txt: "read -t 3 answer; sleep 60\r")
+        view.send(txt: "read -t 3 answer; cd /usr/bin; sleep 60\r")
         #expect(try await !isBusyAfterALook())
+        #expect(session.subtitle == "~")
         try await wait { foreground.isBusy }
+        try await wait { session.subtitle == "/usr/bin" }
         view.send(txt: "\u{3}")
         try await wait { !foreground.isBusy }
         view.send(txt: "exec sh\r")
         #expect(try await !isBusyAfterALook(), "Another shell is not busy")
-        view.send(txt: "exec cat\r")
+        view.send(txt: "read -t 3 answer; cd /usr; exec cat\r")
         try await wait { foreground.isBusy }
+        try await wait { session.subtitle == "/usr" }
         session.shutdown()
         #expect(!foreground.isBusy, "Or SwiftUI would ask again")
     }
@@ -520,6 +523,34 @@ struct TerminalSessionTests {
         #expect(launches.count == 1)
     }
 
+    @Test func theSubtitleIsWhereTheShellStarts() async throws {
+        var launches = 0
+        let session = TerminalSession { view, _ in
+            launches += 1
+            view.startProcess(executable: "/bin/cat")
+        }
+        defer { session.shutdown() }
+        #expect(session.subtitle == "~")
+        let changes = Mutex(0)
+        withObservationTracking { _ = session.subtitle } onChange: { changes.withLock { $0 += 1 } }
+        session.hostCurrentDirectoryUpdate(source: session.view, directory: "file:///nowhere")
+        #expect(session.subtitle == "/nowhere" && changes.withLock { $0 } == 1)
+        session.startIfNeeded()
+        try await wait { launches == 1 }
+        #expect(session.subtitle == "~", "It cannot start in the last folder, and has printed nothing yet")
+    }
+
+    @Test func longFolderNamesKeepTheirEnd() {
+        let home = NSHomeDirectory()
+        func name(_ path: String) -> String { TerminalFolder(reported: path).name }
+        #expect(name(home) == "~" && name(home + "/a folder") == "~/a folder" && !name(home + "2").hasPrefix("~") && name("/") == "/")
+        let longest = "/" + String(repeating: "x", count: TerminalFolder.longestName - 1)
+        #expect(name(longest) == longest && name("/usr" + longest) == "…" + longest)
+        // What the system gives of a path with such names could be few characters.
+        let family = "/" + String(repeating: "👨‍👩‍👧‍👦", count: 9)
+        #expect(name(family).unicodeScalars.first == "…" && name(family).hasSuffix("👨‍👩‍👧‍👦"))
+    }
+
     /// A question to a dead volume keeps a thread, so there is none without need.
     @Test(.timeLimit(.minutes(1))) func noFolderIsLookedForWithoutAShellToStart() async throws {
         let questions = Mutex(0)
@@ -566,6 +597,7 @@ struct TerminalSessionTests {
         // The system gives only the end of a path this long: "/ddd…" is not it.
         let end = try #require(TerminalFolder(of: shell.processIdentifier), "Not even the folder before is it")
         #expect(deep == "deep" && end != start && end.usablePath == nil)
+        #expect(end.name == "…" + end.path.suffix(TerminalFolder.longestName))
         #expect(shell.isRunning)
         try input.fileHandleForWriting.close()
         while shell.isRunning { try await Task.sleep(for: .milliseconds(10)) }

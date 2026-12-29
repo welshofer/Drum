@@ -39,6 +39,12 @@ struct MainWindowTests {
         if window.isVisible { other.close() }
     }
 
+    @Test func theTitleBarShowsTitleAndFolder() async throws {
+        let (window, session) = try await mainWindow()
+        #expect(!session.subtitle.isEmpty)
+        #expect(try await waitUntil { window.title == session.title && window.subtitle == session.subtitle })
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(10)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }

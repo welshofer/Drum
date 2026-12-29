@@ -25,6 +25,7 @@ That feeling is the inspiration. Drum is an independent project with its own Swi
 - Takes dropped files as paths, offers Copy and Paste on right-click, and shows a bell in the Dock while another app is in front.
 - Provides optional synthesized boot tones, terminal bells, key clicks, CRT flyback whine, and system hum. Sounds start off and pause when Drum is inactive.
 - Lets you turn CRT effects off while keeping the same running shell.
+- Shows the shell's current folder in the title bar.
 - Asks before closing or quitting while a program runs in the foreground.
 
 Drum is an early project. Cathode's adjustable bit rate, transparency, noise, flicker, and slowly fading phosphor persistence are inspirations for the future; they aren't features of Drum today. Tabs and split panes are also outside the current scope.
