@@ -51,6 +51,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Held keys:** every key repeats while it is held, as terminal programs expect, instead of offering accented letters. A choice made for all apps (`ApplePressAndHoldEnabled` in the global defaults) still applies.
 
+**Pointer:** typing hides it until it moves, as in other text views on the Mac. Shortcuts with ⌘ do not.
+
 **Control keys:** Control sends the control character that macOS has for a key in the current keyboard layout, so ⌃C also works in Russian or Greek. Where it has none for ⌃- or ⌃/, Drum sends ⌃_, with which Emacs and shells undo. When Option does not send Meta, Control also reaches the brackets that a layout has on Option, such as ⌃] on a German or Swedish keyboard. Programs that use Kitty's keyboard protocol get the key itself. A shortcut that someone has given to a menu item comes first.
 
 **Line keys:** ⌘← and ⌘→ go to the start and the end of the line being typed. ⌘⌫ deletes what is before the cursor; zsh deletes the whole line. Drum sends ⌃A, ⌃E and ⌃U for them. On the alternate screen, which full-screen programs use, the arrows send Home and End, because ⌃A is often tmux's prefix and counts up in Vim. With Kitty's keyboard protocol, SwiftTerm reports the arrows with ⌘ instead, and nothing for ⌘⌫.

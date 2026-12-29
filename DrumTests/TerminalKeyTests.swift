@@ -104,6 +104,19 @@ final class TerminalKeyTests {
         }
     }
 
+    @Test func typingHidesThePointer() throws {
+        var hidden = 0
+        session.view.hidePointer = { hidden += 1 }
+        try press("a", typing: "a", with: [])
+        try press("c", typing: "\u{3}", with: .control)
+        #expect(hidden == 2)
+        try press("c", typing: "c", with: .command)
+        #expect(hidden == 2, "The pointer may be needed after a shortcut")
+        window.makeFirstResponder(nil)
+        try press("a", typing: "a", with: [])
+        #expect(hidden == 2, "Something else has the keyboard")
+    }
+
     /// The Mac's settings can give any shortcut to a menu item.
     @Test func menuItemsComeFirst() throws {
         let menu = NSMenu()

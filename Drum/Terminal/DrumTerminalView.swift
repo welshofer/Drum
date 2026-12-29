@@ -14,10 +14,11 @@ final class DrumTerminalView: AccessibleTerminalView {
     var optionSendsMeta = true { didSet { optionAsMetaKey = optionSendsMeta } }
     private var pressedAsMeta: [UInt16: Bool] = [:]
     private var keyMonitor: Any?
-    /// Tests replace these three.
+    /// Tests replace these four.
     var addKeyMonitor: (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any? = NSEvent.addLocalMonitorForEvents
     var isTakenByMenu: (NSEvent) -> Bool = { NSApp.mainMenu?.performKeyEquivalent(with: $0) == true }
     var typedWithoutControl: (NSEvent) -> String? = { $0.characters(byApplyingModifiers: $0.modifierFlags.subtracting(.control)) }
+    var hidePointer: () -> Void = { NSCursor.setHiddenUntilMouseMoves(true) }
     weak var soundEvents: (any TerminalSoundEvents)?
     weak var timingObserver: (any TerminalTimingObserver)?
     private(set) var cursorShown = true
@@ -91,12 +92,6 @@ final class DrumTerminalView: AccessibleTerminalView {
         let typesNothing = kind == .control || kind == .privateUse || event.modifierFlags.contains(.control)
         optionAsMetaKey = optionSendsMeta || typesNothing && !hasMarkedText()
         if !event.isARepeat { pressedAsMeta[event.keyCode] = optionAsMetaKey }
-    }
-
-    func noteKeyDown(_ event: NSEvent) {
-        guard keyClicksEnabled, let window, event.window === window,
-              window.firstResponder === self, !event.modifierFlags.contains(.command) else { return }
-        soundEvents?.clickKey()
     }
 
     isolated deinit {

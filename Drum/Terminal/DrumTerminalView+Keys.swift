@@ -2,6 +2,14 @@ import AppKit
 import SwiftTerm
 
 extension DrumTerminalView {
+    /// Typing hides the pointer, as in every text view on the Mac. It would
+    /// cover text, and shows again as soon as it moves.
+    func noteKeyDown(_ event: NSEvent) {
+        guard let window, event.window === window, window.firstResponder === self, !event.modifierFlags.contains(.command) else { return }
+        hidePointer()
+        if keyClicksEnabled { soundEvents?.clickKey() }
+    }
+
     /// AppKit offers every key with Control or Command here, before the menus.
     /// Take the ones that SwiftTerm would drop or misread, unless a menu item has
     /// them: the Mac's settings can give it any shortcut. Programs that use
