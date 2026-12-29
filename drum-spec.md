@@ -69,6 +69,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Clearing:** Edit → Clear to Start (⌘K) drops the scrollback and the screen above the line being typed, and sends nothing to the program. A wrapped line stays whole. It does nothing on the alternate screen, which full-screen programs use.
 
+**Resetting:** Tube → Reset Terminal (⌥⌘R) leaves the alternate screen and ends the modes, colours and title that a program has set, as before each new shell. The screen, the scrollback and the cursor's place stay (after a full-screen program, output goes on below the text), and so does bracketed paste, because a shell would run pasted lines at once without it. The program is not told.
+
 **Right-click menu:** Copy, Paste and Select All, also on a control-click unless the program reads the mouse. SwiftTerm does not pass right clicks on. Copy needs selected text, in this menu and in the Edit menu.
 
 **Cursor:** programs choose its shape and whether it blinks. The Mac setting Prefer non-blinking cursor keeps the shape and stops the blinking, also when it changes while Drum runs.

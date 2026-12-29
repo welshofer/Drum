@@ -214,6 +214,41 @@ struct TerminalSessionTests {
         #expect(!foreground.isBusy, "Or SwiftUI would ask again")
     }
 
+    @Test func resettingTidiesUpWithoutAWordToTheProgram() async throws {
+        let session = TerminalSession { view, _ in view.startProcess(executable: "/bin/cat") }
+        defer { session.shutdown() }
+        let (view, terminal) = (session.view, session.view.getTerminal())
+        view.feed(text: "\u{1B}[?1049h")
+        session.resetTerminal()
+        #expect(terminal.isCurrentBufferAlternate, "Nothing runs, so the last output may still come")
+        session.startIfNeeded()
+        for mode in [1049, 47] { // The older one does not save the cursor.
+            // Full screen, mouse, no cursor, line drawing, a title, and cut off in a question.
+            view.feed(text: "\u{1B}[?1049l\u{1B}[2J\u{1B}[H\u{1B}7text\r\n\r\nbelow\u{1B}[2H\u{1B}[?\(mode)h\u{1B}[?1000;1006h\u{1B}[?25l\u{1B}(0\u{1B}]2;Vim\u{7}\u{1B}P$q")
+            #expect(terminal.isCurrentBufferAlternate && terminal.mouseMode != .off && !view.cursorShown && session.title == "Vim")
+            session.resetTerminal()
+            #expect(!terminal.isCurrentBufferAlternate && terminal.mouseMode == .off && view.cursorShown && session.title == "Drum" && !terminal.bracketedPasteMode)
+            view.feed(text: "\u{1B}[?1049l") // Later the program ends properly after all.
+            // The terminal shows what is typed, and cat repeats it. An answer would come before.
+            view.send(txt: "qx\n")
+            try await wait { (terminal.buffer.x, terminal.buffer.y) == (0, 5) }
+            #expect(screen(session).split(separator: "\n", omittingEmptySubsequences: false).prefix(5).map { $0.trimmingCharacters(in: .whitespaces) } == ["text", "", "below", "qx", "qx"])
+        }
+        view.feed(text: "\u{1B}[2J\u{1B}[H\u{1B}7text\u{1B}[?47h")
+        session.resetTerminal()
+        view.feed(text: "x")
+        #expect((terminal.buffer.x, terminal.buffer.y) == (1, 1), "Nor over text in the same line")
+        // At a prompt, the cursor stays in its place, even right after a full row.
+        view.feed(text: "\u{1B}[2J\u{1B}[4Hbelow\u{1B}[H" + String(repeating: "w", count: terminal.cols))
+        session.resetTerminal()
+        view.feed(text: "x")
+        #expect((terminal.buffer.x, terminal.buffer.y) == (1, 1) && terminal.bufferLine(atRow: 1)?.isWrapped == true)
+        // Without this, a shell would run each pasted line at once.
+        view.feed(text: "\u{1B}[?2004h")
+        session.resetTerminal()
+        #expect(terminal.bracketedPasteMode)
+    }
+
     /// When it asks for them, and before the next shell starts.
     @Test func aProgramsTitleAndColoursGoWithIt() async throws {
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in }

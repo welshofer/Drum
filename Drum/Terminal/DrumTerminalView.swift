@@ -24,6 +24,8 @@ final class DrumTerminalView: AccessibleTerminalView {
     private(set) var cursorShown = true
     private(set) var cursorStyle: CursorStyle = .blinkBlock
     var pointerMap: TerminalPointerMap?
+    /// Whether the program hears from the terminal.
+    var passesOnReplies = true
 
     /// SwiftTerm's press, drag, hover, wheel and stationary modifier-hover
     /// paths all convert a window point here. View-to-view geometry and rect
@@ -49,6 +51,7 @@ final class DrumTerminalView: AccessibleTerminalView {
     // Payload-free markers let Instruments correlate input, PTY echo, capture,
     // and presentation without logging anything typed into the shell.
     override func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
+        guard passesOnReplies else { return }
         Self.signposter.emitEvent("Terminal input")
         super.send(source: source, data: data)
     }

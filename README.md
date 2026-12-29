@@ -93,6 +93,7 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 | ⌘F | Find text in the terminal and its scrollback, latest match first |
 | ⌘G / ⌘⇧G | Next / previous match |
 | ⌘R | Power cycle the picture while the shell keeps running |
+| ⌥⌘R | Reset the terminal when a program has left it garbled |
 | ⌘⇧R | Retry a failed shell launch, when available |
 
 On a laptop, fn with an arrow key makes Home (←), End (→), Page Up (↑) and Page Down (↓).

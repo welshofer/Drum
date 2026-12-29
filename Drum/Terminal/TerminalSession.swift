@@ -239,6 +239,28 @@ final class TerminalSession {
         view.changeScrollback(scrollback)
     }
 
+    /// For what a program has left behind, such as the mouse sending text. The
+    /// one that is running has asked for none of this, so it gets no answer. When
+    /// a shell ends, its last output can still come, and the next one starts clean.
+    func resetTerminal() {
+        guard isRunning else { return }
+        let terminal = view.getTerminal()
+        let (marksPastes, isFullScreen, x, y) = (terminal.bracketedPasteMode, terminal.isCurrentBufferAlternate, terminal.buffer.x, terminal.buffer.y)
+        view.passesOnReplies = false
+        resetProgramModes()
+        // The shell may rely on this. Without it, pasted lines would run at once.
+        if marksPastes { view.feed(text: "\u{1B}[?2004h") }
+        if isFullScreen {
+            if continueBelowText() { view.feed(text: "\r\n") }
+        } else {
+            (terminal.buffer.x, terminal.buffer.y) = (x, y)
+        }
+        // A full-screen program can still leave its screen, which brings back the
+        // saved cursor. The soft reset has put that at the top, and does not wrap.
+        view.feed(text: "\u{1B}7")
+        view.passesOnReplies = true
+    }
+
     // MARK: Change tracking (glow)
 
     func setCRTEnabled(_ enabled: Bool) {
@@ -325,6 +347,7 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
             // No waiting from here on: output in between could switch modes on.
             restart = nil
             resetProgramModes()
+            continueBelowText()
             view.show("\r\n\(notice)\u{1B}[0m\r\n")
             if restarting, launchError == nil { start(in: path) }
         }
@@ -373,7 +396,7 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         let terminal = view.getTerminal()
         // Cancel a sequence cut off halfway, or it would swallow the next one.
         // A cut-off device string would still wait for another one's end, so
-        // replace it with a whole query. No process is running to be answered.
+        // replace it with a whole query, whose answer goes nowhere.
         view.feed(text: "\u{1A}\u{1B}P$qm\u{1B}\\")
         if terminal.isCurrentBufferAlternate { view.feed(text: "\u{1B}[?1049l") }
         // Both screens' keyboard modes, margins, character sets, reverse video,
@@ -390,12 +413,18 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         // The title, and the colours of text, background and cursor. The soft
         // reset has restored the palette.
         view.feed(text: "\u{1B}]2;\u{7}\u{1B}]110\u{7}\u{1B}]111\u{7}\u{1B}]112\u{7}")
-        // The restored cursor can sit above existing text. Continue below it.
+    }
+
+    /// Leaving a full-screen program can bring the cursor back to where text is or
+    /// follows. Returns whether it is on the last line of that now.
+    @discardableResult private func continueBelowText() -> Bool {
+        let terminal = view.getTerminal()
         var lines: [BufferLine] = []
         while let line = terminal.bufferLine(atRow: lines.count) { lines.append(line) }
         let screen = Array(lines.suffix(terminal.rows))
-        if let last = screen.lastIndex(where: { $0.getTrimmedLength() > 0 }), last > terminal.buffer.y {
-            view.feed(text: "\u{1B}[\(last + 1)H")
-        }
+        guard let last = screen.lastIndex(where: { $0.getTrimmedLength() > 0 }), last >= terminal.buffer.y else { return false }
+        if last == terminal.buffer.y { return screen[last].getTrimmedLength() > terminal.buffer.x }
+        view.feed(text: "\u{1B}[\(last + 1)H")
+        return true
     }
 }

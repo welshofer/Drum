@@ -62,6 +62,9 @@ struct DrumApp: App {
             CommandMenu("Tube") {
                 Button("Power Cycle") { delegate.state.cyclePower() }
                     .keyboardShortcut("r", modifiers: .command)
+                Button("Reset Terminal") { delegate.state.terminal.resetTerminal() }
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                    .disabled(!delegate.state.terminal.isRunning)
                 Button("Retry Shell") { delegate.state.terminal.retryLaunch() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                     .disabled(!delegate.state.terminal.canRetryLaunch)
