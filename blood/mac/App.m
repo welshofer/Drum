@@ -95,6 +95,8 @@
         (down ? low : high).active = YES;
     };
     _window.contentView = content;
+    // The title bar is part of the 400 points.
+    [_window setFrame:NSMakeRect(0, 0, 1280, 400) display:NO];
     [_window center];
     [_window setFrameAutosaveName:@"terminal"];
     [_window makeFirstResponder:_terminal];

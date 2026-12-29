@@ -41,5 +41,3 @@ jobs:
       - run: tests/compare/compare.sh
         env:
           PLUGINS: -skipPackagePluginValidation
-          DRUM_COMPARE_DETAILS: 1
-          DRUM_COMPARE_RETINA: 1

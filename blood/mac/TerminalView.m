@@ -170,7 +170,10 @@ static uint32_t Mods(NSEventModifierFlags f) {
 
 - (void)due {
     if (!_core.app) return;
-    drum_tick(_core.app, DRMNow());
+    double now = DRMNow();
+    drum_tick(_core.app, now);
+    // Usually the cursor blinking: one frame, which isn't worth waking the display link for.
+    if (drum_next(_core.app, now) == 0 && _link.paused) [self drawNow];
     [_core settle];
 }
 

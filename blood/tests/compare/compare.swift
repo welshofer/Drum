@@ -274,6 +274,7 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
     try await rest(4)
     (app, server) = try await s.busy { try await rest(6) }
     samples.add("CPU, at a prompt without wobble, %", name, app)
+    samples.add("CPU of the window server at a prompt without wobble, %", name, server)
     samples.add("Plain output, 16 MB, 10,000 lines kept, s", name, try s.ask("plain 16000000")[0])
     _ = try s.ask("colour 8000000")
     try await rest(3)
@@ -284,26 +285,15 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
     s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{\"enabled\":false}", "scrollback": short])
     try await rest(4)
     samples.add("Memory after launch, CRT off, MB", name, try usage(s.pid).footprint)
-    (app, server) = try await s.busy { try await rest(4) }
+    (app, server) = try await s.busy { try await rest(6) }
     samples.add("CPU, at a prompt with CRT off, %", name, app)
+    samples.add("CPU of the window server at a prompt with CRT off, %", name, server)
     samples.add("Plain output, 16 MB, CRT off, s", name, try s.ask("plain 16000000")[0])
     try await s.end()
 }
 
 func median(_ v: [Double]) -> Double { let s = v.sorted(); return s.isEmpty ? 0 : (s[(s.count - 1) / 2] + s[s.count / 2]) / 2 }
 func short(_ v: Double) -> String { v >= 100 ? String(format: "%.0f", v) : v >= 10 ? String(format: "%.1f", v) : String(format: "%.2f", v) }
-
-/// Moves the main display to a mode with two pixels to a point, if it has one, until this program ends.
-func retina() {
-    let display = CGMainDisplayID(), every = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-    let modes = CGDisplayCopyAllDisplayModes(display, every) as? [CGDisplayMode] ?? []
-    for m in modes { print("mode \(m.width)x\(m.height) points, \(m.pixelWidth)x\(m.pixelHeight) pixels") }
-    guard let best = modes.filter({ $0.pixelWidth == $0.width * 2 }).max(by: { $0.width < $1.width }) else { return print("no Retina mode") }
-    var change: CGDisplayConfigRef?
-    CGBeginDisplayConfiguration(&change)
-    CGConfigureDisplayWithDisplayMode(change, display, best, nil)
-    print("Retina mode: \(CGCompleteDisplayConfiguration(change, .forAppOnly) == .success)")
-}
 
 func measure(_ arguments: [String]) async throws {
     let out = URL(fileURLWithPath: arguments[0])
@@ -333,7 +323,6 @@ func measure(_ arguments: [String]) async throws {
         apps.append((name, copy))
     }
 
-    if ProcessInfo.processInfo.environment["DRUM_COMPARE_RETINA"] != nil { retina() }
     var first = Samples(), samples = Samples()
     for (name, bundle) in apps {
         let s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{}"])
