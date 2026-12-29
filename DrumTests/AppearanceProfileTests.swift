@@ -76,6 +76,11 @@ struct AppearanceProfileTests {
         state.apply(AppearanceProfile.factory[0])
         state.restoreAppearance()
         #expect(state.currentAppearance == reset && saved.appearance == tuned)
+        let last = try state.saveAppearance(named: "Reset")
+        state.apply(AppearanceProfile.factory[0])
+        #expect(!state.canRestoreAppearance, "Nothing is unsaved any more")
+        state.removeAppearance(id: last.id)
+        #expect(state.canRestoreAppearance)
     }
 
     @Test func aSavedProfileCanTakeOverTheCurrentLook() throws {

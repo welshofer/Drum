@@ -24,7 +24,11 @@ extension AppState {
         userProfiles.contains { $0.id == id && $0.appearance != currentAppearance }
     }
 
-    var canRestoreAppearance: Bool { unsavedAppearance != nil && unsavedAppearance != currentAppearance }
+    /// Not once it has been saved: then it is in the list.
+    var canRestoreAppearance: Bool {
+        guard let unsavedAppearance, unsavedAppearance != currentAppearance else { return false }
+        return !appearanceProfiles.contains { $0.appearance == unsavedAppearance }
+    }
 
     func restoreAppearance() {
         if let unsavedAppearance { replaceAppearance(with: unsavedAppearance) }
