@@ -795,9 +795,9 @@ struct TerminalSessionTests {
             }
         }
         output("\u{1B}[?1049l")
-        // Beside a wide character is its other half, which has no text.
+        // What is beside the text has none, now and later.
         output("\u{1B}[H\u{1B}[2K界")
-        view.selection.setSelection(start: Position(col: 1, row: 0), end: Position(col: 5, row: 0))
+        view.selection.setSelection(start: Position(col: 2, row: 0), end: Position(col: 5, row: 0))
         #expect(view.keeper.text == "" && !view.keeper.hasText)
         output("\rnew text")
         #expect(view.keeper.text == "" && !view.keeper.hasText)

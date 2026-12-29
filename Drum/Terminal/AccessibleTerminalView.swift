@@ -112,10 +112,11 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     }
 
     /// A click ends the selection, also if it is for the program. With Shift it
-    /// is for Drum, unless the program claims that as well.
+    /// is for Drum and extends it, unless the program claims that as well.
     override func mouseDown(with event: NSEvent) {
-        let terminal = getTerminal()
-        if terminal.mouseMode != .off, terminal.mouseShiftCapture || !event.modifierFlags.contains(.shift) { selection.selectNone() }
+        let (terminal, isShifted) = (getTerminal(), event.modifierFlags.contains(.shift))
+        if terminal.mouseMode != .off, terminal.mouseShiftCapture || !isShifted { selection.selectNone() }
+        if isShifted { keeper.undoReversal() }
         super.mouseDown(with: event)
     }
 
@@ -181,6 +182,8 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     }
 
     override func selectionChanged(source: Terminal) {
+        guard !keeper.isCompleting else { return }
+        keeper.complete()
         super.selectionChanged(source: source)
         keeper.selectionChanged()
         if selection.active {

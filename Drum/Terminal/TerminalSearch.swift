@@ -75,8 +75,10 @@ final class TerminalSearch {
     private func select(_ cells: (start: Position, end: Position), saying text: String, in view: DrumTerminalView) {
         // Backwards, because SwiftTerm draws one cell too many when a selection
         // ends just before the last column. `setSelection` would leave that out.
-        view.selection.startSelection(row: cells.end.row - view.getTerminal().buffer.yDisp, col: cells.end.col)
-        view.selection.dragExtend(bufferPosition: cells.start)
+        view.keeper.exactly {
+            view.selection.startSelection(row: cells.end.row - view.getTerminal().buffer.yDisp, col: cells.end.col)
+            view.selection.dragExtend(bufferPosition: cells.start)
+        }
         view.keeper.note(text)
         match = view.keeper.selections
         let (top, rows) = (view.getTerminal().buffer.yDisp, view.getTerminal().rows)

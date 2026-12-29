@@ -22,6 +22,12 @@ import SwiftTerm
     private unowned let selection: SelectionService
     private var selected: Selected?
     private(set) var isWriting = false
+    private typealias Ends = (start: Position, end: Position)
+    /// What SwiftTerm reported last, in which way of selecting, and what that became.
+    private var gesture: (mode: SelectionService.SelectionMode, reported: Ends, completed: Ends)?
+    /// What SwiftTerm reports meanwhile is only halfway there.
+    private(set) var isCompleting = false
+    private var isExact = false
     private var watching: Task<Void, Never>?
     private var misses = 0
     /// Counts the selections, so that one can be told from the next.
@@ -54,10 +60,96 @@ import SwiftTerm
         }
     }
 
+    /// For Find, which knows the cells that it wants.
+    func exactly(_ select: () -> Void) {
+        (isExact, gesture) = (true, nil)
+        select()
+        isExact = false
+    }
+
+    /// Makes a new selection what it looks like, because SwiftTerm highlights
+    /// other cells than it copies. Copy, Find and VoiceOver all go by the result.
+    func complete() {
+        guard selection.active else { return gesture = nil }
+        guard !isWriting, !isExact else { return }
+        var reported: Ends = (selection.start, selection.end)
+        if let gesture, gesture.mode == selection.selectionMode, isMouseDown() {
+            // Dragging over characters moves only the end. The start is still ours.
+            if gesture.mode == .character, reported.start == gesture.completed.start { reported.start = gesture.reported.start }
+            // While the mouse rests, SwiftTerm reports the same again and again. If
+            // output has changed the lines since then, nobody has selected that.
+            if reported == gesture.reported { return select(gesture.completed) }
+        }
+        if !isMouseDown(), reported.start == Position(col: 0, row: 0), reported.end.col == terminal.cols - 1 {
+            // Select All leaves behind how and where a double- or triple-click began.
+            isCompleting = true
+            selection.startSelection()
+            selection.dragExtend(bufferPosition: reported.end)
+            isCompleting = false
+        }
+        let completed = completed(reported)
+        gesture = (selection.selectionMode, reported, completed)
+        select(completed)
+    }
+
+    /// A word can be selected backwards only to look right. Shift-click has to go
+    /// on from where it began.
+    func undoReversal() {
+        if selection.active, let gesture, gesture.mode == .word { select(gesture.reported) }
+    }
+
+    private func completed(_ reported: Ends) -> Ends {
+        let edge = terminal.cols - 1
+        var isBackward = Position.compare(reported.start, reported.end) == .after
+        var (first, last) = isBackward ? (reported.end, reported.start) : reported
+        guard first != last else { return reported }
+        if selection.selectionMode == .row, first.col == 0, last.col == edge {
+            // A triple-click takes a row. People expect the line as it was printed.
+            while terminal.runsOn(intoRow: first.row) { first.row -= 1 }
+            while terminal.runsOn(intoRow: last.row + 1) { last.row += 1 }
+        }
+        if last.col == edge {
+            if selection.selectionMode == .word {
+                // The word ends before the last column. Only when a selection goes
+                // backward on one row does SwiftTerm not highlight that as well.
+                isBackward = isBackward || first.row == last.row
+            } else if !isBackward || first.row < last.row {
+                last.col += 1 // The mouse gets no further, and it is highlighted.
+            }
+        }
+        // Half of a wide character is highlighted as a whole.
+        if first.col > 0, let line = terminal.bufferLine(atRow: first.row),
+           line[first.col].getCharacter() == "\u{0}", line[first.col - 1].width == 2 { first.col -= 1 }
+        return isBackward ? (last, first) : (first, last)
+    }
+
+    private func select(_ ends: Ends) {
+        guard ends != (selection.start, selection.end) else { return }
+        let mode = selection.selectionMode
+        isCompleting = true
+        selection.setSoftStart(bufferPosition: ends.start)
+        // This way it takes any place, and keeps the row or word where dragging began.
+        selection.selectionMode = .character
+        selection.dragExtend(bufferPosition: ends.end)
+        selection.selectionMode = mode
+        isCompleting = false
+    }
+
+    /// Output moves the lines, and SwiftTerm moves the selection with them.
+    private func moveGesture() {
+        guard selection.active, let old = gesture else { return }
+        let rows = selection.start.row - old.completed.start.row
+        func moved(_ ends: Ends) -> Ends {
+            (Position(col: ends.start.col, row: ends.start.row + rows), Position(col: ends.end.col, row: ends.end.row + rows))
+        }
+        if rows != 0 { gesture = (old.mode, moved(old.reported), moved(old.completed)) }
+    }
+
     func duringOutput(_ write: () -> Void) {
         if selection.active, selected == nil { note() }
         isWriting = true
         write()
+        moveGesture()
         endIfItsLinesAreGone()
         isWriting = false
         watch()
