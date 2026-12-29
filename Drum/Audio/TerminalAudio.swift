@@ -87,7 +87,7 @@ final class TerminalAudio: TerminalSoundEvents {
 
     /// Previews do not enable a preference or leave an ambient loop running.
     func preview(_ sound: TerminalSound) {
-        guard active else { return }
+        guard active, settings.gain(for: sound) > 0 else { return }
         stopPreview()
         do {
             try previewPlayback.prepare(sound, settings: settings)

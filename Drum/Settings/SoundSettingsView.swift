@@ -64,6 +64,7 @@ private struct SoundSettingsRow: View {
                     if isPreviewing { state.audio.stopPreview() } else { state.audio.preview(sound) }
                 }
                     .labelStyle(.iconOnly)
+                    .disabled(state.sound.gain(for: sound) == 0)
                     .accessibilityLabel("\(isPreviewing ? "Stop preview of" : "Preview") \(sound.title.lowercased())")
                     .accessibilityValue(isPreviewing ? "Playing" : "Stopped")
                     .help("\(isPreviewing ? "Stop preview of" : "Preview") \(sound.title.lowercased())")

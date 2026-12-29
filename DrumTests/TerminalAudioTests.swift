@@ -174,6 +174,11 @@ struct TerminalAudioTests {
         audio.configure(SoundSettings())
         #expect(audio.previewingSound == nil)
         #expect(preview.live.isEmpty)
+        var settings = SoundSettings()
+        settings.hum.volume = 0
+        audio.configure(settings)
+        audio.preview(.hum)
+        #expect(audio.previewingSound == nil, "Silence must not appear to play")
     }
 
     @Test(arguments: [false, true]) func failedPreviewClearsStateAndPartialPlayback(failDuringPlay: Bool) {

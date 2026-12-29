@@ -133,7 +133,7 @@ AppState persists through a typed JSON `SettingsStore` over UserDefaults, not `@
 
 Sound provides five independent opt-in effects, volume and finite previews, plus mains/flyback frequency choices. Parsed incoming BEL rings the bell; Ctrl-G is input to the running program, which decides whether to emit BEL. Key clicks exclude command shortcuts, paste, responses and unfocused events. Stop audio while inactive or powered off, bound simultaneous voices, and keep synthesis/file work off input and redraw paths. Fidelity limits and the deliberate 125 ms boot approximation are documented in [sound.md](docs/sound.md).
 
-The currently previewed sound shows Playing/Stop state with accessible feedback. Completion follows actual playback state with a finite watchdog; replacement, failure, leaving Settings, deactivation and power-off clear it.
+The currently previewed sound shows Playing/Stop state with accessible feedback. A sound at volume zero has no preview. Completion follows actual playback state with a finite watchdog; replacement, failure, leaving Settings, deactivation and power-off clear it.
 
 ## 8. Phases and gates
 
