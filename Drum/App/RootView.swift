@@ -30,12 +30,13 @@ struct RootView: View {
         }
         .navigationTitle(state.terminal.title)
         .navigationSubtitle(state.terminal.subtitle)
-        // SwiftUI asks before it closes the window and before the app quits.
-        .dismissalConfirmationDialog("A program is still running", shouldPresent: state.terminal.foreground.isBusy) {
+        // SwiftUI asks before it closes the window and before the app quits, but
+        // not while the app is hidden. `AppDelegate` does so then.
+        .dismissalConfirmationDialog(AppDelegate.question.title, shouldPresent: state.terminal.foreground.isBusy) {
             Button("Quit", role: .destructive) {}
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("It ends when Drum quits, and what it has not saved is lost.")
+            Text(AppDelegate.question.message)
         }
         .task { state.powerOn() }
     }

@@ -85,6 +85,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let state = AppState()
     private let dockBell = DockBell()
     private var quitArmed = false
+    static let question = (title: "A program is still running", message: "It ends when Drum quits, and what it has not saved is lost.")
+    /// Tests replace these.
+    var isHidden: () -> Bool = { NSApp.isHidden }
+    var quitAgain: () -> Void = { NSApp.terminate(nil) }
+    var mayEndTheProgram: () -> Bool = {
+        NSApp.unhide(nil)
+        NSApp.activate()
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = question
+        alert.addButton(withTitle: "Quit").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
 
     /// macOS would offer accented letters for a held key and repeat no letter at
     /// all. It looks once, so say so before the first key. If someone has set
@@ -126,13 +139,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A quit that comes from loginwindow (log out, restart, shut down) is
     /// answered at once: refusing it even briefly aborts the whole logout.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Otherwise SwiftUI has asked already, with the window.
+        if isHidden(), state.terminal.foreground.isBusy, !mayEndTheProgram() { return .terminateCancel }
         state.terminal.shutdown()
         if quitArmed || !state.isPoweredOn || Self.isSystemQuit { return .terminateNow }
         quitArmed = true
         state.powerOff()
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(Int(PowerOnTransition.offDuration * 1000) + 40))
-            sender.terminate(nil)
+            quitAgain()
         }
         return .terminateCancel
     }

@@ -40,6 +40,36 @@ struct MainWindowTests {
         if window.isVisible { other.close() }
     }
 
+    /// SwiftUI asks only with a window that shows.
+    @Test func quittingAsksEvenWhileDrumIsHidden() async throws {
+        var (isHidden, answer, questions, quits) = (true, false, 0, 0)
+        func delegate(isBusy: Bool) async throws -> AppDelegate {
+            let delegate = AppDelegate()
+            delegate.isHidden = { isHidden }
+            delegate.mayEndTheProgram = { questions += 1; return answer }
+            delegate.quitAgain = { quits += 1 }
+            delegate.state.powerOn()
+            guard isBusy else { return delegate }
+            let foreground = delegate.state.terminal.foreground
+            foreground.groupInFront = { _ in getpid() }
+            foreground.watch(shell: 0, terminal: 0)
+            try #require(await waitUntil { foreground.isBusy })
+            return delegate
+        }
+        let hidden = try await delegate(isBusy: true)
+        #expect(hidden.applicationShouldTerminate(NSApp) == .terminateCancel && questions == 1)
+        #expect(!hidden.state.terminal.isShuttingDown && hidden.state.isPoweredOn, "Cancel changes nothing")
+        answer = true
+        #expect(hidden.applicationShouldTerminate(NSApp) == .terminateCancel && questions == 2)
+        #expect(hidden.state.terminal.isShuttingDown && !hidden.state.isPoweredOn && quits == 0, "The picture goes first")
+        #expect(try await waitUntil { quits == 1 })
+        #expect(hidden.applicationShouldTerminate(NSApp) == .terminateNow && questions == 2)
+        #expect(try await delegate(isBusy: false).applicationShouldTerminate(NSApp) == .terminateCancel && questions == 2, "Nothing runs")
+        isHidden = false
+        #expect(try await delegate(isBusy: true).applicationShouldTerminate(NSApp) == .terminateCancel && questions == 2, "SwiftUI has asked")
+        #expect(try await waitUntil { quits == 3 })
+    }
+
     @Test func theTitleBarShowsTitleAndFolder() async throws {
         let (window, session) = try await mainWindow()
         #expect(!session.subtitle.isEmpty)
