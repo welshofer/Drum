@@ -29,6 +29,13 @@ struct RootView: View {
                 .accessibilityHidden(true)
         }
         .navigationTitle(state.terminal.title)
+        // SwiftUI asks before it closes the window and before the app quits.
+        .dismissalConfirmationDialog("A program is still running", shouldPresent: state.terminal.foreground.isBusy) {
+            Button("Quit", role: .destructive) {}
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It ends when Drum quits, and what it has not saved is lost.")
+        }
         .task { state.powerOn() }
     }
 }

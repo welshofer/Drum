@@ -14,6 +14,7 @@ import SwiftTerm
 final class TerminalSession {
     let view: DrumTerminalView
     let mirror = TerminalMirror()
+    let foreground = TerminalForeground()
     let search: TerminalSearch
 
     private(set) var title = "Drum"
@@ -143,6 +144,7 @@ final class TerminalSession {
         isRunning = view.process.running
         if isRunning {
             launchFailures = 0
+            foreground.watch(shell: view.process.shellPid, terminal: view.process.childfd)
         } else {
             launchFailures += 1
             launchError = "Unable to start the shell. Check available system resources."
@@ -183,6 +185,7 @@ final class TerminalSession {
         cleanup = nil
         looking?.cancel()
         looking = nil
+        foreground.stop()
         mirror.stop()
         // SwiftTerm retains shellPid after waitpid reaps it. Only a process
         // still owned by this session may be signalled; an old PID can be reused.
@@ -292,6 +295,7 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         restart = nil
         looking?.cancel()
         looking = nil
+        foreground.stop()
         guard !isShuttingDown else { return }
         let status = TerminalWaitStatus.describe(exitCode)
         let now = Date()

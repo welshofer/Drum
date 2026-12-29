@@ -164,6 +164,53 @@ struct TerminalSessionTests {
         #expect(terminal.keyboardEnhancementFlags.isEmpty)
     }
 
+    @Test func aProgramInFrontOfTheShellIsNoticed() async throws {
+        let session = TerminalSession { view, directory in
+            view.startProcess(executable: "/bin/zsh", args: ["-f", "-i"], environment: ["TERM=dumb", "PS1=ready "], execName: "-zsh", currentDirectory: directory)
+        }
+        let view = session.view
+        let process = try #require(view.process)
+        let foreground = session.foreground
+        // An interactive shell ignores a friendly request to end.
+        session.terminateProcess = {
+            let shell = process.shellPid
+            for group in [tcgetpgrp(process.childfd), shell] where group > 0 { kill(-group, SIGKILL) }
+            $0.terminate()
+            waitpid(shell, nil, 0)
+        }
+        defer { session.shutdown() }
+        func isBusyAfterALook() async throws -> Bool {
+            try await Task.sleep(for: .seconds(2))
+            return foreground.isBusy
+        }
+        session.startIfNeeded()
+        try await wait { String(decoding: view.getTerminal().getBufferAsData(), as: UTF8.self).contains("ready") }
+        #expect(try await !isBusyAfterALook())
+        view.send(txt: "cat\r")
+        try await wait { foreground.isBusy }
+        #expect(TerminalForeground.name(of: tcgetpgrp(process.childfd)) == "cat")
+        for name in ["tmux", "screen"] {
+            foreground.name = { _ in name }
+            try await wait { !foreground.isBusy }
+            foreground.name = TerminalForeground.name(of:)
+            try await wait { foreground.isBusy }
+        }
+        view.send(txt: "\u{4}")
+        try await wait { !foreground.isBusy }
+        // One after the other, without a word.
+        view.send(txt: "read -t 3 answer; sleep 60\r")
+        #expect(try await !isBusyAfterALook())
+        try await wait { foreground.isBusy }
+        view.send(txt: "\u{3}")
+        try await wait { !foreground.isBusy }
+        view.send(txt: "exec sh\r")
+        #expect(try await !isBusyAfterALook(), "Another shell is not busy")
+        view.send(txt: "exec cat\r")
+        try await wait { foreground.isBusy }
+        session.shutdown()
+        #expect(!foreground.isBusy, "Or SwiftUI would ask again")
+    }
+
     /// When it asks for them, and before the next shell starts.
     @Test func aProgramsTitleAndColoursGoWithIt() async throws {
         let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in }
