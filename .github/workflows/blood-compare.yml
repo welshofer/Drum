@@ -1,0 +1,38 @@
+# Measures the Swift app and the Blood app on one Mac, when the measuring changes or by hand.
+name: Compare Swift and Blood
+
+on:
+  workflow_dispatch:
+  push:
+    paths: ["blood/tests/compare/**", ".github/workflows/blood-compare.yml"]
+
+permissions:
+  contents: read
+
+env:
+  BLOOD: 0.0.23
+
+jobs:
+  compare:
+    name: Size, launch, output, memory and processor time
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Blood
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSLO "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-macos-arm64.tar.gz"
+          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  blood-$BLOOD-macos-arm64.tar.gz" | shasum -a 256 -c
+          mkdir toolchain && tar xzf "blood-$BLOOD-macos-arm64.tar.gz" -C toolchain
+          dirname "$(find "$PWD/toolchain" -name blood -type f -perm -u+x | head -1)" >> "$GITHUB_PATH"
+      - name: Metal Toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - run: blood pkg fetch
+      # SwiftTerm's plugin only writes its own version into a source file; reviewed at the locked revision.
+      - run: tests/compare/compare.sh
+        env:
+          PLUGINS: -skipPackagePluginValidation
