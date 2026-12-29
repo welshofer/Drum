@@ -13,15 +13,12 @@ struct TerminalSearchText {
         var (text, length) = ("", 0)
         var rows: [NSRange] = []
         var lines: [BufferLine] = []
-        // A full-screen program's lines keep what a narrower window cut off.
-        var isCut = false
         while let line = terminal.bufferLine(atRow: rows.count) {
-            if !rows.isEmpty, !line.isWrapped || isCut { text.append("\n"); length += 1 }
-            isCut = line.count > terminal.cols && line.getTrimmedLength() > terminal.cols
-            let part = isCut ? line.accessibilityText(in: terminal, before: terminal.cols) : texts.text(of: line, in: terminal).text
-            text += part
-            rows.append(NSRange(location: length, length: part.utf16.count))
-            length += part.utf16.count
+            if !rows.isEmpty, !terminal.runsOn(intoRow: rows.count) { text.append("\n"); length += 1 }
+            let part = texts.text(of: line, in: terminal)
+            text += part.text
+            rows.append(NSRange(location: length, length: part.length))
+            length += part.length
             lines.append(line)
         }
         texts.forget(allExcept: lines)
@@ -46,9 +43,11 @@ struct TerminalSearchText {
         return found
     }
 
+    subscript(match: NSRange) -> String { text.substring(with: match) }
+
     func offset(of position: Position) -> Int {
         guard rows.indices.contains(position.row), let line = terminal.bufferLine(atRow: position.row) else { return position.row < 0 ? 0 : end }
-        return rows[position.row].location + min(line.accessibilityText(in: terminal, before: position.col).utf16.count, rows[position.row].length)
+        return rows[position.row].location + min(line.cells(in: terminal, to: position.col).utf16.count, rows[position.row].length)
     }
 
     /// Where a match starts, and the place after its last cell.
@@ -65,7 +64,7 @@ struct TerminalSearchText {
         var (low, high) = (0, terminal.cols)
         while low < high {
             let middle = (low + high + 1) / 2
-            if line.accessibilityText(in: terminal, before: middle).utf16.count <= length { low = middle } else { high = middle - 1 }
+            if line.cells(in: terminal, to: middle).utf16.count <= length { low = middle } else { high = middle - 1 }
         }
         return low
     }

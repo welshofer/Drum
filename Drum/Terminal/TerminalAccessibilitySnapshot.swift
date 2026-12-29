@@ -4,16 +4,16 @@ import SwiftTerm
 /// Remembers each line's text until SwiftTerm says that line changed. Assistive
 /// apps ask many questions in a row, and almost every line stays the same.
 final class TerminalLineTexts {
-    private struct Entry { let line: BufferLine; let generation: UInt64; let text: String; let length: Int }
+    private struct Entry { let line: BufferLine; let generation: UInt64; let columns: Int; let text: String; let length: Int }
     private var entries: [ObjectIdentifier: Entry] = [:]
     private(set) var conversions = 0
 
     func text(of line: BufferLine, in terminal: Terminal) -> (text: String, length: Int) {
         let id = ObjectIdentifier(line)
-        if let entry = entries[id], entry.generation == line.generation { return (entry.text, entry.length) }
+        if let entry = entries[id], entry.generation == line.generation, entry.columns == terminal.cols { return (entry.text, entry.length) }
         conversions += 1
-        let text = line.accessibilityText(in: terminal)
-        entries[id] = Entry(line: line, generation: line.generation, text: text, length: text.utf16.count)
+        let text = line.text(in: terminal)
+        entries[id] = Entry(line: line, generation: line.generation, columns: terminal.cols, text: text, length: text.utf16.count)
         return (text, text.utf16.count)
     }
 
@@ -23,15 +23,6 @@ final class TerminalLineTexts {
         guard entries.count > lines.count * 2 else { return }
         let ids = Set(lines.map(ObjectIdentifier.init))
         entries = entries.filter { ids.contains($0.key) }
-    }
-}
-
-extension BufferLine {
-    /// The whole line without trailing blanks, or all of it before `column`.
-    func accessibilityText(in terminal: Terminal, before column: Int? = nil) -> String {
-        translateToString(trimRight: column == nil, endCol: column.map { min(max($0, 0), terminal.cols) } ?? -1,
-                          skipNullCellsFollowingWide: true, characterProvider: { terminal.getCharacter(for: $0) })
-            .replacingOccurrences(of: "\u{0}", with: " ")
     }
 }
 
@@ -58,12 +49,12 @@ struct TerminalAccessibilitySnapshot {
         let activeCaretLine = min(max(0, bufferLines.count - terminal.rows + terminal.buffer.y),
                                   max(0, bufferLines.count - 1))
         for (row, line) in bufferLines.enumerated() {
-            if row > 0, !line.isWrapped { value.append("\n"); length += 1 }
+            if row > 0, !terminal.runsOn(intoRow: row) { value.append("\n"); length += 1 }
             var (lineText, lineLength) = texts.text(of: line, in: terminal)
             if row == activeCaretLine {
                 // Cursor movement can leave the insertion point beyond text.
                 // Include its blank-cell prefix before calculating ANY row offset.
-                let prefix = line.accessibilityText(in: terminal, before: terminal.buffer.x)
+                let prefix = line.cells(in: terminal, to: terminal.buffer.x)
                 if prefix.utf16.count > lineLength { (lineText, lineLength) = (prefix, prefix.utf16.count) }
             }
             ranges.append(NSRange(location: length, length: lineLength))
@@ -76,7 +67,7 @@ struct TerminalAccessibilitySnapshot {
             guard !ranges.isEmpty else { return 0 }
             let row = min(max(position.row, 0), ranges.count - 1)
             guard let line = terminal.bufferLine(atRow: row) else { return ranges[row].location }
-            let prefix = line.accessibilityText(in: terminal, before: position.col)
+            let prefix = line.cells(in: terminal, to: position.col)
             return ranges[row].location + min(prefix.utf16.count, ranges[row].length)
         }
         caretLine = activeCaretLine

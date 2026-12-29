@@ -65,18 +65,19 @@ final class TerminalSearch {
         case .newer: matches.first { $0.location >= end } ?? matches.first
         }
         if let found, let cells = text.cells(of: found) {
-            select(cells, in: view)
+            select(cells, saying: text[found], in: view)
         } else if isMatchSelected {
             view.selection.selectNone()
         }
         show(matches, current: found)
     }
 
-    private func select(_ cells: (start: Position, end: Position), in view: DrumTerminalView) {
+    private func select(_ cells: (start: Position, end: Position), saying text: String, in view: DrumTerminalView) {
         // Backwards, because SwiftTerm draws one cell too many when a selection
         // ends just before the last column. `setSelection` would leave that out.
         view.selection.startSelection(row: cells.end.row - view.getTerminal().buffer.yDisp, col: cells.end.col)
         view.selection.dragExtend(bufferPosition: cells.start)
+        view.keeper.note(text)
         match = view.keeper.selections
         let (top, rows) = (view.getTerminal().buffer.yDisp, view.getTerminal().rows)
         let lines = cells.end.row - cells.start.row + 1

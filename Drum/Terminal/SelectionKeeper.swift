@@ -39,7 +39,7 @@ import SwiftTerm
     var text: String? {
         guard selection.active else { return nil }
         if let text = selected?.text { return text }
-        return isUncertain || isOverwritten ? nil : selection.getSelectedText()
+        return isUncertain || isOverwritten ? nil : terminal.text(from: range.first, to: range.last)
     }
 
     /// Whether there is something to copy, which a line break alone is not.
@@ -50,8 +50,7 @@ import SwiftTerm
         if isUncertain || isOverwritten { return false }
         let (first, last) = range
         return (first.row...last.row).contains { row in
-            !terminal.getText(start: row == first.row ? first : Position(col: 0, row: row),
-                              end: row == last.row ? last : Position(col: terminal.cols, row: row)).isEmpty
+            terminal.bufferLine(atRow: row)?.text(in: terminal, from: row == first.row ? first.col : 0, to: row == last.row ? last.col : nil).isEmpty == false
         }
     }
 
@@ -103,13 +102,15 @@ import SwiftTerm
         }
     }
 
-    private func note() {
+    /// Find knows what it has found, including blanks that nobody has printed.
+    func note(_ found: String? = nil) {
         let (first, last) = range
         // A row is on the screen if there is none a whole screen further down.
         let rows = (first.row...last.row).suffix(terminal.rows).filter { terminal.bufferLine(atRow: $0 + terminal.rows) == nil }.count
         let isHalfDrawn = terminal.synchronizedOutputActive
+        let text = found ?? (rows > last.row - first.row ? terminal.text(from: first, to: last) : nil)
         selected = Selected(ends: endLines, columns: [first.col, last.col], onScreen: lastLines(rows),
-                            text: !isHalfDrawn && rows > last.row - first.row ? selection.getSelectedText() : nil, isHalfDrawn: isHalfDrawn)
+                            text: isHalfDrawn ? nil : text, isHalfDrawn: isHalfDrawn)
     }
 
     /// Whether the lines can hold something now that never shows, with nothing
@@ -135,21 +136,20 @@ import SwiftTerm
         [range.first, range.last].map { terminal.bufferLine(atRow: $0.row) }
     }
 
-    /// What the last lines of the selection say. Text further right would add
-    /// blanks to them, so leave those out, except where a line runs on into the
-    /// next. Counted from the end, because output moves the selection up.
+    /// What the last lines of the selection say. As in the text to copy, a line
+    /// break counts only before more text. Blanks at the end of a row do not show,
+    /// but they do count where the line runs on. Counted from the end, because
+    /// output moves the selection up.
     private func lastLines(_ count: Int) -> [String] {
         let (first, last) = range
-        // A selection can reach the start of a line and take nothing from it.
-        let lastRow = last.col > 0 ? last.row : max(first.row, last.row - 1)
+        var isFollowed = false
         return (0..<count).map { back in
             let row = last.row - back
-            guard row <= lastRow, let line = terminal.bufferLine(atRow: row) else { return "" }
-            var text = line.translateToString(trimRight: true, startCol: row == first.row ? first.col : 0, endCol: row == last.row ? last.col : -1,
-                                              skipNullCellsFollowingWide: true, characterProvider: { self.terminal.getCharacter(for: $0) })
-            let runsOn = row < lastRow && terminal.bufferLine(atRow: row + 1)?.isWrapped == true
-            while !runsOn, let end = text.last, end == " " || end == "\u{0}" { text.removeLast() }
-            return (row > first.row && !line.isWrapped ? "\n" : "") + text.replacingOccurrences(of: "\u{0}", with: " ")
+            var text = terminal.bufferLine(atRow: row)?.text(in: terminal, from: row == first.row ? first.col : 0, to: row == last.row ? last.col : nil) ?? ""
+            let runsOn = isFollowed && terminal.runsOn(intoRow: row + 1)
+            isFollowed = isFollowed || !text.isEmpty
+            while !runsOn, text.last == " " { text.removeLast() }
+            return (isFollowed && row > first.row && !terminal.runsOn(intoRow: row) ? "\n" : "") + text
         }
     }
 }

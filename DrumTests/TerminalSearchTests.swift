@@ -163,6 +163,22 @@ struct TerminalSearchTests {
         #expect(search.status == "1 of 1" && place(view).first.col == 2)
     }
 
+    /// A tab leaves cells that nobody has printed on. They look like blanks.
+    @Test func whatIsFoundIsCopied() {
+        let session = session(lines: 1)
+        output("A\tB\r\n", to: session)
+        session.search.present()
+        for term in ["A ", " B", " "] {
+            session.search.term = term
+            #expect(session.view.keeper.text == term && session.view.keeper.hasText, "\(term.debugDescription)")
+        }
+        // In the middle of a picture, it may be something that never shows.
+        output("\u{1B}[?2026h\r\nTEMP", to: session)
+        session.search.term = "TEMP"
+        output("\u{1B}[4DDONE", to: session)
+        #expect(session.view.keeper.text == nil && !session.view.keeper.hasText)
+    }
+
     @Test func onlyTextOnTheGridIsFound() {
         let session = session(lines: 1)
         let (terminal, search) = (session.view.getTerminal(), session.search)
@@ -180,11 +196,12 @@ struct TerminalSearchTests {
         #expect(search.status == "No matches")
         search.term = "nee"
         #expect(search.status == "1 of 1" && session.view.getSelection() == "nee")
-        // Nor is there anything between what was cut off and the next line.
+        // The program draws again after that, and then a line can run on.
         terminal.resize(cols: 60, rows: terminal.rows)
-        output("\u{1B}[2J\u{1B}[HA\r\n" + String(repeating: ".", count: 39) + "A" + String(repeating: "x", count: 20) + "B", to: session)
+        output("\u{1B}[2J\u{1B}[HA\r\n" + String(repeating: ".", count: 39) + "A" + String(repeating: "x", count: 20), to: session)
         terminal.resize(cols: 40, rows: terminal.rows)
-        for (term, status) in [("AB", "No matches"), ("A ", "No matches"), ("A", "2 of 2"), ("B", "1 of 1")] {
+        output("\u{1B}[2H" + String(repeating: ".", count: 39) + "AB", to: session)
+        for (term, status) in [("AB", "1 of 1"), ("A ", "No matches"), ("Ax", "No matches"), ("A", "2 of 2"), ("B", "1 of 1")] {
             search.term = term
             #expect(search.status == status, "\(term)")
         }

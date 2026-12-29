@@ -133,6 +133,8 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     /// this when a program asks for the screen it already has.
     override func bufferActivated(source: Terminal) {
         super.bufferActivated(source: source)
+        // At first, that one has room for 25 lines, and a lower window would keep some that have scrolled away.
+        if source.isCurrentBufferAlternate { source.buffer.changeHistorySize(nil) }
         if selection?.active == true, source.isCurrentBufferAlternate != selectionIsAlternate { selection.selectNone() }
         applyScrollback(to: source)
     }
