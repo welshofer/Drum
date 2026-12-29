@@ -26,6 +26,29 @@ struct TerminalBitmapStoreTests {
         #expect(store.allocationCount == 2)
     }
 
+    /// SwiftTerm puts views on top for text that is being composed and for the
+    /// address of a link.
+    @Test(arguments: [true, false]) func linesKeepTheirTextBesideOtherText(isComposed: Bool) throws {
+        let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        view.feed(text: "first line\u{1B}[8Hsecond")
+        if isComposed {
+            view.setMarkedText("かな", selectedRange: NSRange(location: 0, length: 2), replacementRange: NSRange(location: NSNotFound, length: 0))
+        } else {
+            let label = NSTextField(string: "https://example.com")
+            label.frame = CGRect(x: 0, y: 0, width: 140, height: 14)
+            view.addSubview(label)
+        }
+        let onTop = try #require(view.subviews.last).frame, top = CGRect(x: 0, y: 208, width: 480, height: 32)
+        #expect(!onTop.isEmpty && !onTop.intersects(top))
+        let store = TerminalBitmapStore()
+        _ = store.capture(view, scale: 2, liveResize: false)
+        let all = try #require(store.capture(view, scale: 2, liveResize: false))
+        store.invalidate(onTop)
+        store.invalidate(top)
+        let parts = try #require(store.capture(view, scale: 2, liveResize: false))
+        #expect(store.lastDrawnRects.count == 2 && pixels(parts) == pixels(all))
+    }
+
     @Test(arguments: [CGFloat(1), CGFloat(2)])
     func liveResizeReusesCapacityAndCropsWithoutStretching(scale: CGFloat) throws {
         let view = PatternView(scale: scale)

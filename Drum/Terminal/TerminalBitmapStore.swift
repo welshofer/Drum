@@ -89,6 +89,9 @@ final class TerminalBitmapStore {
             context.cgContext.saveGState()
             context.cgContext.clip(to: drawRect)
             context.cgContext.clear(drawRect)
+            // Not part of the saved state. Text in a view on top, such as the address
+            // of a link, leaves it upside down for the next region.
+            context.cgContext.textMatrix = .identity
             view.displayIgnoringOpacity(drawRect, in: context)
             context.cgContext.restoreGState()
         }
