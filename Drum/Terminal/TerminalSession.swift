@@ -355,6 +355,7 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
 
     func noteOutput() {
         lastOutput = .now
+        mirror.updateProgress()
         if looking == nil { lookForTheShell() }
     }
 

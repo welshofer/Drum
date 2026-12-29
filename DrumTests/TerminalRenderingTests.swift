@@ -460,6 +460,77 @@ struct TerminalRenderingTests {
         #expect(try await pixels(picture()) != pixels(plain))
     }
 
+    /// SwiftTerm has a thin view of its own for that. The picture gets one as well.
+    @Test func theCRTPictureShowsAProgramsProgress() async throws {
+        let domain = "drum.progress.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(defaults: defaults), session = state.terminal, view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        host.attach(view)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        view.feed(text: "\u{1B}[?25l") // The cursor is up there as well.
+        func report(_ progress: String) { view.dataReceived(slice: Array("\u{1B}]9;4;\(progress)\u{7}".utf8)[...]) }
+        /// The colours of the two points at the top, where the line is.
+        func colours(_ image: CGImage?, _ inset: CGPoint = .zero) throws -> [UInt8] {
+            let area = CGRect(x: inset.x * 2, y: inset.y * 2, width: view.bounds.width * 2, height: 4)
+            return try pixels(#require(image?.cropping(to: area))).enumerated().filter { $0.offset % 4 < 3 }.map(\.element)
+        }
+        func captured() throws -> [UInt8] { try colours(TerminalBitmapStore().capture(view, scale: 2, liveResize: false)) }
+        func picture() throws -> [UInt8] {
+            let renderer = ImageRenderer(content: PictureStage(date: .now).environment(state).frame(width: 600, height: 300))
+            renderer.scale = 2
+            return try colours(renderer.cgImage, CGPoint(x: CRTStage.inset.leading, y: CRTStage.inset.top))
+        }
+        #expect(try await waitUntil { session.mirror.isVisible && session.mirror.image != nil && session.mirror.caret == nil })
+        let nothing = try picture()
+        for progress in ["1;20", "1;50", "2;80", "4;30"] {
+            report(progress)
+            let shown = try picture()
+            #expect(try shown != nothing && captured() == nothing, "\(progress): only in the picture")
+            session.setCRTEnabled(false)
+            #expect(session.mirror.progress == nil, "Nothing to follow then")
+            let native = try captured()
+            #expect(shown.count == native.count && zip(shown, native).allSatisfy { abs(Int($0) - Int($1)) < 3 }, "\(progress): as SwiftTerm draws it")
+            session.setCRTEnabled(true)
+        }
+        // The picture is at rest, and nothing but the report wakes it.
+        try await Task.sleep(for: .milliseconds(500))
+        let image = session.mirror.image
+        report("3")
+        var places: Set<CGFloat> = []
+        #expect(try await waitUntil {
+            if let progress = session.mirror.progress { places.insert(progress.start) }
+            return places.count > 20 && places.max()! - places.min()! > 0.5
+        }, "The bar moves: \(places.count)")
+        #expect(session.mirror.image === image, "without a new capture")
+        let moving = try picture()
+        #expect(stride(from: 0, to: moving.count, by: 3).allSatisfy { moving[$0..<$0 + 3].contains { $0 > 20 } }, "along the whole width")
+        let start = session.mirror.progress?.start
+        for _ in 0..<5 { usleep(9000); report("3") }
+        #expect(session.mirror.progress?.start == start, "Only the display's clock looks where it is")
+        // It goes by itself when a program says nothing more for 15 seconds, also
+        // while there is no picture.
+        let line = view.subviews.first { "\(type(of: $0))" == "TerminalProgressBarView" }
+        line?.isHidden = true
+        #expect(try session.mirror.progress == nil && picture() == nothing)
+        report("1;50")
+        session.mirror.stop()
+        line?.isHidden = true
+        session.mirror.start(view: view)
+        #expect(session.mirror.progress == nil)
+    }
+
     @Test func scrollingUpLeavesNoCursorOverTheHistory() async throws {
         let session = TerminalSession()
         let view = session.view

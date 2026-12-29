@@ -101,6 +101,7 @@ struct PictureStage: View {
                         .overlay(alignment: .topLeading) {
                             CaretOverlay(caret: mirror.caret, phosphor: state.crt.phosphor)
                         }
+                        .overlay(alignment: .top) { ProgressOverlay(mirror: mirror) }
                         .overlay {
                             if !mirror.isLiveResizing {
                                 GlowOverlay(session: state.terminal, date: date)
