@@ -7,10 +7,12 @@ import SwiftTerm
 class AccessibleTerminalView: LocalProcessTerminalView {
     private let lineTexts = TerminalLineTexts()
     private var selectionIsAlternate = false
+    /// Where a drag can start a selection, until the mouse moves.
+    private var press: NSEvent?
     private(set) lazy var keeper = SelectionKeeper(terminal: getTerminal(), selection: selection)
     weak var search: TerminalSearch?
     var searchText: TerminalSearchText { TerminalSearchText(terminal: getTerminal(), texts: lineTexts) }
-    private var snapshot: TerminalAccessibilitySnapshot {
+    var snapshot: TerminalAccessibilitySnapshot {
         TerminalAccessibilitySnapshot(terminal: getTerminal(), selection: selection, texts: lineTexts)
     }
 
@@ -52,56 +54,6 @@ class AccessibleTerminalView: LocalProcessTerminalView {
         super.cursorStyleChanged(source: source, newStyle: prefersStillCursor ? still : newStyle)
     }
 
-    override func isAccessibilityElement() -> Bool { true }
-    override func isAccessibilityHidden() -> Bool { false }
-    override func accessibilityRole() -> NSAccessibility.Role? { .textArea }
-    override func accessibilityLabel() -> String? { "Terminal" }
-    override func accessibilityValue() -> Any? { snapshot.text as String }
-    override func accessibilityNumberOfCharacters() -> Int { snapshot.text.length }
-    override func accessibilitySelectedTextRange() -> NSRange { snapshot.selectedRange }
-    override func accessibilitySelectedTextRanges() -> [NSValue]? {
-        [NSValue(range: snapshot.selectedRange)]
-    }
-    override func accessibilitySelectedText() -> String? {
-        let value = snapshot
-        return value.string(for: value.selectedRange)
-    }
-    override func accessibilityVisibleCharacterRange() -> NSRange { snapshot.visibleRange }
-    override func accessibilityInsertionPointLineNumber() -> Int { snapshot.caretLine }
-    override func accessibilityString(for range: NSRange) -> String? { snapshot.string(for: range) }
-    override func accessibilityAttributedString(for range: NSRange) -> NSAttributedString? {
-        snapshot.string(for: range).map { NSAttributedString(string: $0) }
-    }
-    override func accessibilityRange(forLine line: Int) -> NSRange {
-        let value = snapshot
-        return value.lines.indices.contains(line) ? value.lines[line] : NSRange(location: NSNotFound, length: 0)
-    }
-    override func accessibilityLine(for index: Int) -> Int {
-        let value = snapshot
-        guard index >= 0, index <= value.text.length else { return NSNotFound }
-        return value.lines.lastIndex { $0.location <= index } ?? 0
-    }
-    override func accessibilityRange(for index: Int) -> NSRange {
-        let value = snapshot
-        guard index >= 0, index < value.text.length else {
-            return NSRange(location: index == value.text.length ? index : NSNotFound, length: 0)
-        }
-        return value.text.rangeOfComposedCharacterSequence(at: index)
-    }
-    override func isAccessibilityFocused() -> Bool { window?.firstResponder === self }
-    override func setAccessibilityFocused(_ focused: Bool) {
-        if focused { window?.makeFirstResponder(self) }
-    }
-    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        if selector == #selector(setAccessibilityValue(_:)) ||
-            selector == #selector(setAccessibilitySelectedText(_:)) ||
-            selector == #selector(setAccessibilitySelectedTextRange(_:)) ||
-            selector == #selector(setAccessibilitySelectedTextRanges(_:)) {
-            return false
-        }
-        return super.isAccessibilitySelectorAllowed(selector)
-    }
-
     /// SwiftTerm clears the selection at every output while it may report the
     /// mouse. It has none to report in here, so text can be selected and copied
     /// under a program that keeps printing, whether it reads the mouse or not.
@@ -114,10 +66,24 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     /// A click ends the selection, also if it is for the program. With Shift it
     /// is for Drum and extends it, unless the program claims that as well.
     override func mouseDown(with event: NSEvent) {
-        let (terminal, isShifted) = (getTerminal(), event.modifierFlags.contains(.shift))
-        if terminal.mouseMode != .off, terminal.mouseShiftCapture || !isShifted { selection.selectNone() }
-        if isShifted { keeper.undoReversal() }
+        let isForProgram = isForProgram(event)
+        if isForProgram { selection.selectNone() }
+        if event.modifierFlags.contains(.shift) { keeper.undoReversal() }
         super.mouseDown(with: event)
+        press = isForProgram || selection.active ? nil : event
+    }
+
+    private func isForProgram(_ event: NSEvent) -> Bool {
+        let terminal = getTerminal()
+        return terminal.mouseMode != .off && (terminal.mouseShiftCapture || !event.modifierFlags.contains(.shift))
+    }
+
+    /// SwiftTerm starts a selection where the first move ends. That can be some
+    /// characters or lines away from the press, if the mouse is quick or Drum busy.
+    override func mouseDragged(with event: NSEvent) {
+        if let press, !selection.active, !isForProgram(press), !isForProgram(event) { super.mouseDragged(with: press) }
+        press = nil
+        super.mouseDragged(with: event)
     }
 
     /// A message of Drum's own. It is output as well, as far as a selection goes.

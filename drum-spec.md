@@ -61,7 +61,7 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Selecting during output:** a selection stays on its text while a program keeps printing, and follows it into the scrollback. It ends when its lines are dropped, cleared or pushed down by a scroll region above them, when a program leaves other text in its place, or when the window changes its number of rows or columns. A program that reads the mouse gets it, but dragging with Shift selects text there too, unless the program claims Shift as well (XTSHIFTESCAPE). Copy never takes text that has replaced the selected one.
 
-**Selecting lines:** a triple-click takes the whole line as it was printed, also when it wraps over several rows, and dragging on takes whole lines. Copy takes all that is highlighted, including the last column and both halves of a wide character.
+**Selecting:** a drag selects from where the mouse was pressed. A triple-click takes the whole line as it was printed, also when it wraps over several rows, and dragging on takes whole lines. Copy takes all that is highlighted, including the last column and both halves of a wide character.
 
 **Lines:** Copy, Find and VoiceOver take lines as they show. SwiftTerm marks a row when text runs on into it, but not when a program then writes something else there, so a row belongs to the line above only if that fills its own row. On the alternate screen, what has scrolled away and what a narrower window has cut off is gone.
 

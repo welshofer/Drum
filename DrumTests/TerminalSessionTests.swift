@@ -1282,7 +1282,7 @@ struct TerminalSessionTests {
 }
 
 @MainActor
-private final class SentKeys: NSObject, @MainActor TerminalViewDelegate {
+final class SentKeys: NSObject, @MainActor TerminalViewDelegate {
     var bytes: [UInt8] = []
     var text: String { String(decoding: bytes, as: UTF8.self) }
     func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) { bytes.append(contentsOf: data) }

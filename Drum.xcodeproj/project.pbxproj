@@ -31,6 +31,7 @@
 		379A40F5C42986DDF2B950ED /* TerminalLinkPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B3B74E379E7C05CCEF8503 /* TerminalLinkPolicy.swift */; };
 		3AF61D2FC1B55CEBA20BDD17 /* TerminalSearchText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0859AE364C9F43A58A7FBCD5 /* TerminalSearchText.swift */; };
 		446C0F63D4A976932B39CE1A /* CRTSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F0959554B3B360303C0CF62 /* CRTSettingsTests.swift */; };
+		48CC4FD4653E0F547B929DE0 /* AccessibleTerminalView+Reading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2EAE8747219F1843FE377F98 /* AccessibleTerminalView+Reading.swift */; };
 		4D00087BA854DB0BCE364A5C /* TerminalColourMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = A52090DA9E29A1851FB4745E /* TerminalColourMode.swift */; };
 		4F3A0F88D3B1068567553319 /* DrumTerminalView+Menu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36345830839631726F8A076C /* DrumTerminalView+Menu.swift */; };
 		51257DA75B8EE3FAE5000AB0 /* SoundSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6472B824B16A45704FAFFBB7 /* SoundSettingsView.swift */; };
@@ -118,6 +119,7 @@
 		2D15A83CF04497E7C494F5A9 /* CREDITS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CREDITS.md; sourceTree = "<group>"; };
 		2D701ED15CD54FE8E8DA9B7C /* THIRD_PARTY_NOTICES.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = THIRD_PARTY_NOTICES.md; sourceTree = "<group>"; };
 		2DE7F3867482130DED10E8FA /* FindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindBar.swift; sourceTree = "<group>"; };
+		2EAE8747219F1843FE377F98 /* AccessibleTerminalView+Reading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AccessibleTerminalView+Reading.swift"; sourceTree = "<group>"; };
 		2F06DF22B4EBE6B9DB5555F6 /* DrumTerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrumTerminalView.swift; sourceTree = "<group>"; };
 		304C1C0A499182F28B90AD9D /* TerminalThemeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalThemeTests.swift; sourceTree = "<group>"; };
 		31ACC088B79255497356FE35 /* PowerOnTransition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerOnTransition.swift; sourceTree = "<group>"; };
@@ -246,6 +248,7 @@
 			isa = PBXGroup;
 			children = (
 				1EF6F957A46F4FC4C5C71ABA /* AccessibleTerminalView.swift */,
+				2EAE8747219F1843FE377F98 /* AccessibleTerminalView+Reading.swift */,
 				5D708C981AE7BC5A6E4DA308 /* CaretOverlay.swift */,
 				2F06DF22B4EBE6B9DB5555F6 /* DrumTerminalView.swift */,
 				52082F60F28F15A2456CB03C /* DrumTerminalView+Focus.swift */,
@@ -504,6 +507,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				48CC4FD4653E0F547B929DE0 /* AccessibleTerminalView+Reading.swift in Sources */,
 				AED29E1B3EA91753AE55DD0F /* AccessibleTerminalView.swift in Sources */,
 				5DC4D0F7369097AB74FE2EB6 /* AppState+Profiles.swift in Sources */,
 				2C971B3CDE213588DF521F62 /* AppState.swift in Sources */,

@@ -71,6 +71,50 @@ final class TerminalMouseSelectionTests {
         return texts
     }
 
+    /// The first move can be long, if the mouse is quick or Drum busy.
+    @Test func aDragStartsWhereTheMouseWasPressed() throws {
+        for (row, column, copied) in [(0, 7, "3456"), (1, 2, full.dropFirst(3) + "\nsh"), (0, 1, "12")] {
+            try mouse(.leftMouseDown, 0, 3)
+            #expect(!view.selection.active, "A click alone selects nothing")
+            try mouse(.leftMouseDragged, row, column)
+            #expect(text == copied)
+            try mouse(.leftMouseUp, row, column)
+        }
+        // With Shift it goes on from the selection, and not from the press.
+        try select(from: (0, 3), over: (0, 7))
+        try mouse(.leftMouseDown, 1, 1, with: .shift)
+        try mouse(.leftMouseDragged, 1, 3, with: .shift)
+        #expect(text == full.dropFirst(3) + "\nsho")
+        try mouse(.leftMouseUp, 1, 3, with: .shift)
+    }
+
+    /// It can begin or cease to read the mouse between the press and the first
+    /// move, and someone can press or let go of Shift, which is for Drum.
+    @Test(arguments: [("h", "h", false, false), ("l", "h", false, false), ("h", "l", false, false), ("h", "h", true, true), ("h", "h", true, false), ("h", "h", false, true), ("l", "h", false, true)])
+    func aProgramThatReadsTheMouseOnlyGetsWhatHappens(before: String, after: String, shiftAtPress: Bool, shiftLater: Bool) throws {
+        let sent = SentKeys()
+        view.terminalDelegate = sent
+        output("\u{1B}[?1006h\u{1B}[?1002\(before)")
+        try mouse(.leftMouseDown, 0, 3, with: shiftAtPress ? .shift : [])
+        output("\u{1B}[?1002\(after)")
+        for (type, column) in [(NSEvent.EventType.leftMouseDragged, 7), (.leftMouseDragged, 9), (.leftMouseUp, 9)] { try mouse(type, 0, column, with: shiftLater ? .shift : []) }
+        let (getsPress, getsMoves) = (before == "h" && !shiftAtPress, after == "h" && !shiftLater)
+        #expect(sent.text == (getsPress ? "\u{1B}[<0;4;1M" : "") + (getsMoves ? "\u{1B}[<32;8;1M\u{1B}[<32;10;1M\u{1B}[<0;10;1m" : ""))
+        #expect(text == (getsMoves ? nil : shiftAtPress ? "345678" : "78"))
+    }
+
+    @Test(arguments: [(1, true), (3, true), (3, false)]) func aDragThatHasLostItsTextDoesNotGoBackToThePress(clicks: Int, hasMoved: Bool) throws {
+        try mouse(.leftMouseDown, 0, 3, clicks: clicks)
+        if hasMoved { try mouse(.leftMouseDragged, 2, 7, clicks: clicks) }
+        #expect(view.selection.active)
+        output("\u{1B}[?1049h\u{1B}[H\(long)")
+        #expect(!view.selection.active)
+        try mouse(.leftMouseDragged, 1, 4, clicks: clicks)
+        try mouse(.leftMouseDragged, 1, 6, clicks: clicks)
+        #expect(text == String(long.dropFirst(columns + 4).prefix(2)))
+        try mouse(.leftMouseUp, 1, 6, clicks: clicks)
+    }
+
     @Test func draggingTakesTheLastColumn() throws {
         let end = String(full.dropFirst(90)), edge = columns - 1
         #expect(try select(from: (0, 90), over: (0, edge), (1, edge), (0, edge - 1)).dropFirst() == [end, end + "\nshort", String(end.dropLast(2))])
