@@ -13,6 +13,8 @@ priv fn through(mut t: Tap, data: [u8], step: u64) -> str {
                 .Pass { start, end } => out.push_bytes(chunk[start..end]),
                 .Held => { out.push_bytes(t.held.view_of()); t.held.clear() },
                 .Osc(code) => { out.push_str("<$code:"); out.push_bytes(t.body.view_of()); out.push_str(">") },
+                .TitleAside(on) => out.push_str(if on { "<aside>" } else { "<back>" }),
+                .ShiftTaken(on) => out.push_str(if on { "<shift>" } else { "<unshift>" }),
                 .Done => break,
             }
         }
@@ -41,4 +43,11 @@ test "abandoned and oversized commands leave nothing behind" {
 
 test "an escape restarting inside an escape loses nothing" {
     assert through(mut Tap.new(), "\u{1B}\u{1B}[A \u{1B}]\u{1B}[B", 1) == "\u{1B}\u{1B}[A \u{1B}]\u{1B}[B"
+}
+
+test "titles put aside and claims on shift are lifted out, and other sequences are not" {
+    let text = "\u{1B}[22;1t\u{1B}[22;0;0tA\u{1B}[23;2t\u{1B}[2mB\u{1B}[>1s\u{1B}[>sC\u{1B}[>4;2m\u{1B}[2J\u{1B}[2\u{1B}[m"
+    for step in [1u64, 2, 3, 1000] {
+        assert through(mut Tap.new(), text, step) == "\u{1B}[22;1t<aside>A<back>\u{1B}[2mB<shift><unshift>C\u{1B}[>4;2m\u{1B}[2J\u{1B}[2\u{1B}[m"
+    }
 }

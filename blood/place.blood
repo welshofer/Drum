@@ -15,25 +15,51 @@ pub fn path_exists(path: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
 }
 
-/// The local directory an OSC 7 report names, if it names one. A remote host's path never
-/// chooses a local launch directory.
-pub fn reported_dir(report: str, hostname: str) -> Option<str> needs { std.sys.Fs } {
+/// The local folder an OSC 7 report names, if it names one. A remote host's path never chooses a
+/// local folder. Whether it exists is asked right before a shell starts there. `hosts` are this
+/// Mac's names, one to a line: the kernel's, which shells report, and the one on the network.
+pub fn reported_dir(report: str, hosts: str) -> Option<str> {
     if report.len() < 7 || report[0..7].lower() != "file://" { return .None }
     let rest = report[7..report.len()]
     if rest.contains("?") || rest.contains("#") { return .None }
     let .Some(slash) = find_first(rest, "/") else { return .None }
     let host = rest[0..slash].lower()
-    if host != "" && host != "localhost" && host != hostname.lower() { return .None }
+    let ours = host == "" || host == "localhost"
+    for h in hosts.split("\n") { if !h.is_empty() && h.lower() == host { ours = true } }
+    if !ours { return .None }
     let path = ""
     let ok = try { std.url.decode_segment(rest[slash..rest.len()], mut path)?; true } catch { std.Malformed { .. } => false }
-    if !ok || has_control(path) || !is_dir(path) { return .None }
+    if !ok || has_control(path) { return .None }
     .Some(path)
 }
 
-/// Checked again right before each launch; a stale report falls back to home.
-pub fn launch_dir(reported: Option<str>, home: str) -> str needs { std.sys.Fs } {
-    if reported is .Some(dir) && is_dir(dir) { return dir.clone() }
-    home.clone()
+priv const LONGEST_NAME: u64 = 60
+
+/// A folder for the title bar, which cuts off the end of a long name. That is the part that matters.
+pub fn folder_name(path: str, home: str) -> str {
+    let name = if home.len() > 1 && (path == home || path.starts_with("$home/")) { "~${path[home.len()..path.len()]}" } else { path.clone() }
+    let count: u64 = 0
+    for _ in name.chars() { count += 1 }
+    if count <= LONGEST_NAME { return name }
+    let out = std.bytes.Bytes.new()
+    out.push_str("…")
+    let i: u64 = 0
+    for c in name.chars() {
+        if i >= count - LONGEST_NAME { let _ = out.push_scalar(c) }
+        i += 1
+    }
+    out.into_str_lossy()
+}
+
+/// Go on without a terminal, and can be picked up in the next one.
+priv const OUTLASTING: [str; 2] = ["screen", "tmux"]
+priv const SHELLS: [str; 12] = ["bash", "csh", "dash", "elvish", "fish", "ksh", "nu", "pwsh", "sh", "tcsh", "xonsh", "zsh"]
+
+/// Whether a program that would end with the terminal is in front of the shell. `shell` is what the
+/// shell was called when it started; `exec` puts something else in its place.
+pub fn is_busy(program: str, is_shells_group: bool, shell: str) -> bool {
+    if program.is_empty() || OUTLASTING.any({ x => x == program }) { return false }
+    !(is_shells_group && (program == shell || SHELLS.any({ x => x == program })))
 }
 
 priv fn has_control(s: str) -> bool {

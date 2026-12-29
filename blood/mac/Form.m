@@ -17,6 +17,8 @@
     /// Every control by its id, and the text beside sliders by the same id.
     NSMutableDictionary<NSString *, NSControl *> *_controls;
     NSMutableDictionary<NSString *, NSTextField *> *_labels;
+    /// What to ask before a button acts, by its id.
+    NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *_questions;
     NSUInteger _notes;
 }
 
@@ -86,6 +88,7 @@
     for (NSView *old in _page.arrangedSubviews.copy) [old removeFromSuperview];
     _controls = [NSMutableDictionary new];
     _labels = [NSMutableDictionary new];
+    _questions = [NSMutableDictionary new];
     _notes = 0;
     for (NSDictionary *section in sections) {
         if ([section[@"header"] length]) {
@@ -247,7 +250,11 @@
         return;
     }
     if ([kind isEqual:@"buttons"]) {
-        for (NSDictionary *b in row[@"buttons"]) _controls[b[@"id"]].enabled = [b[@"enabled"] boolValue];
+        for (NSDictionary *b in row[@"buttons"]) {
+            _controls[b[@"id"]].enabled = [b[@"enabled"] boolValue];
+            _controls[b[@"id"]].toolTip = b[@"help"];
+            _questions[b[@"id"]] = b[@"ask"];
+        }
         return;
     }
     if ([kind isEqual:@"sound"]) {
@@ -258,6 +265,7 @@
         _labels[[name stringByAppendingString:@".playing"]].hidden = !playing;
         NSButton *play = (NSButton *)_controls[[name stringByAppendingString:@".preview"]];
         play.image = [NSImage imageWithSystemSymbolName:playing ? @"stop.fill" : @"speaker.wave.2" accessibilityDescription:row[@"help"]];
+        play.enabled = [row[@"audible"] boolValue];
         play.toolTip = play.accessibilityLabel = row[@"help"];
         play.accessibilityValue = playing ? @"Playing" : @"Stopped";
         return;
@@ -308,9 +316,22 @@
         [self import];
     } else if ([name isEqual:@"export_profile"]) {
         [self export];
+    } else if (_questions[name]) {
+        [self ask:_questions[name] before:name];
     } else {
         [self change:name to:@""];
     }
+}
+
+- (void)ask:(NSDictionary<NSString *, NSString *> *)question before:(NSString *)name {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = question[@"title"];
+    alert.informativeText = question[@"detail"];
+    [alert addButtonWithTitle:question[@"yes"]].hasDestructiveAction = YES;
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response) {
+        if (response == NSAlertFirstButtonReturn) [self change:name to:question[@"value"]];
+    }];
 }
 
 - (void)report:(nullable NSString *)trouble {
@@ -340,7 +361,7 @@
 - (void)export {
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.allowedContentTypes = @[UTTypeJSON];
-    panel.nameFieldStringValue = @"Drum Appearance";
+    panel.nameFieldStringValue = [_core text:@"export_name"];
     NSData *file = [[_core text:@"export"] dataUsingEncoding:NSUTF8StringEncoding];
     [panel beginSheetModalForWindow:self.view.window completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK || !panel.URL) return;

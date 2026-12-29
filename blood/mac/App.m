@@ -1,4 +1,5 @@
 #import "App.h"
+#import <Accessibility/Accessibility.h>
 #import <Carbon/Carbon.h>
 #import <fcntl.h>
 #import <unistd.h>
@@ -13,18 +14,31 @@
     DRMFindBar *_find;
     NSWindow *_settings;
     dispatch_source_t _output, _exit;
-    BOOL _secret;
+    BOOL _secret, _mayEnd;
 }
 
 - (instancetype)initWithDefaults:(NSUserDefaults *)defaults {
     if (!(self = [super init])) return nil;
     _defaults = defaults;
+    _question = ^{
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"A program is still running";
+        alert.informativeText = @"It ends when Drum quits, and what it has not saved is lost.";
+        [alert addButtonWithTitle:@"Quit"].hasDestructiveAction = YES;
+        [alert addButtonWithTitle:@"Cancel"];
+        return (BOOL)([alert runModal] == NSAlertFirstButtonReturn);
+    };
     return self;
 }
 
+/// Holding a key repeats it instead of offering accents. macOS looks once, before the first key. A
+/// choice someone has made for all apps still counts.
+- (void)applicationWillFinishLaunching:(NSNotification *)note {
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"ApplePressAndHoldEnabled": @NO}];
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
-    // Holding a key repeats it; the accent menu has no place in a terminal.
-    [_defaults registerDefaults:@{@"ApplePressAndHoldEnabled": @NO}];
+    [NSApp registerServicesMenuSendTypes:@[NSPasteboardTypeString] returnTypes:@[]];
     NSApp.mainMenu = [self menu];
     NSError *error = nil;
     _core = [[DRMCore alloc] initWithDefaults:_defaults];
@@ -45,6 +59,9 @@
     [self motionChanged];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserver:self selector:@selector(motionChanged)
         name:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(caretSettingChanged)
+        name:AXPrefersNonBlinkingTextInsertionIndicatorDidChangeNotification object:nil];
+    [self caretSettingChanged];
     [_core set:@"active" on:NSApp.active];
     [_core set:@"power" on:YES];
 }
@@ -56,7 +73,8 @@
     _window.releasedWhenClosed = NO;
     _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     _window.backgroundColor = NSColor.blackColor;
-    _window.contentMinSize = NSMakeSize(240, 120);
+    // A narrower window would wrap the history until it no longer fits.
+    _window.contentMinSize = NSMakeSize(480, 160);
     _window.tabbingMode = NSWindowTabbingModeDisallowed;
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     _window.delegate = self;
@@ -69,10 +87,13 @@
     __weak DRMApp *app = self;
     _find.closed = ^{ [app.window makeFirstResponder:app.terminal]; };
     [content addSubview:_find];
-    [NSLayoutConstraint activateConstraints:@[
-        [_find.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-28],
-        [_find.topAnchor constraintEqualToAnchor:content.topAnchor constant:12],
-    ]];
+    NSLayoutConstraint *high = [_find.topAnchor constraintEqualToAnchor:content.topAnchor constant:12];
+    NSLayoutConstraint *low = [_find.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-12];
+    [NSLayoutConstraint activateConstraints:@[[_find.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-28], high]];
+    _find.moved = ^(BOOL down) {
+        (down ? high : low).active = NO;
+        (down ? low : high).active = YES;
+    };
     _window.contentView = content;
     [_window center];
     [_window setFrameAutosaveName:@"terminal"];
@@ -81,6 +102,7 @@
 }
 
 - (void)motionChanged { [_core set:@"reduce_motion" on:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion]; }
+- (void)caretSettingChanged { [_core set:@"still_caret" on:AXPrefersNonBlinkingTextInsertionIndicator()]; }
 - (void)applicationDidBecomeActive:(NSNotification *)note { [_core set:@"active" on:YES]; }
 - (void)applicationWillResignActive:(NSNotification *)note { [_core set:@"active" on:NO]; }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return _window != nil; }
@@ -93,10 +115,23 @@
 /// logout or restart is answered at once: refusing it even briefly calls the whole thing off.
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     if (!_core.app || !_window) return NSTerminateNow;
+    if (![_core is:@"quitting"] && ![self mayEndProgram]) return NSTerminateCancel;
     BOOL now = drum_quit(_core.app, DRMNow(), self.systemQuit || !_window.visible);
     [_core settle];
     return now ? NSTerminateNow : NSTerminateCancel;
 }
+
+/// Asks before a program that is still running ends with the terminal. A background job doesn't
+/// count, nor do tmux and screen, which go on without it.
+- (BOOL)mayEndProgram {
+    [_core lookAtShellAndFolder:NO];
+    if (_mayEnd || ![_core is:@"busy"]) return YES;
+    [NSApp unhide:nil];
+    [NSApp activate];
+    return _mayEnd = self.question();
+}
+
+- (BOOL)windowShouldClose:(NSWindow *)window { return window != _window || [self mayEndProgram]; }
 
 - (BOOL)systemQuit {
     NSAppleEventDescriptor *event = NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
@@ -120,7 +155,14 @@
     else if ([what isEqual:@"shell_quiet"]) [self stopReading];
     else if ([what isEqual:@"shell_gone"]) [self stopListening];
     else if ([what isEqual:@"sound"]) [_sound cue:effect];
+    else if ([what isEqual:@"watch"]) [_core lookAtShellAndFolder:YES];
+    else if ([what isEqual:@"check"]) [_core check:effect];
     else if ([what isEqual:@"title"]) _window.title = effect[@"text"];
+    else if ([what isEqual:@"subtitle"]) _window.subtitle = effect[@"text"];
+    else if ([what isEqual:@"dock"]) {
+        NSApp.dockTile.badgeLabel = [effect[@"bell"] length] ? @"•" : nil;
+        if ([effect[@"bell"] length]) [NSApp requestUserAttention:NSInformationalRequest];
+    }
     else if ([what isEqual:@"copy"]) {
         [NSPasteboard.generalPasteboard clearContents];
         [NSPasteboard.generalPasteboard setString:effect[@"text"] forType:NSPasteboardTypeString];
@@ -215,11 +257,14 @@
             [tabs addTabViewItem:item];
         }
         _settings = [NSWindow windowWithContentViewController:tabs];
-        _settings.styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+        // One that can be resized is kept no higher than its display, and every tab scrolls.
+        _settings.styleMask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable;
         _settings.toolbarStyle = NSWindowToolbarStylePreference;
         _settings.releasedWhenClosed = NO;
         _settings.title = @"Drum Settings";
         [_settings setContentSize:NSMakeSize(500, 660)];
+        _settings.contentMinSize = NSMakeSize(500, 150);
+        _settings.contentMaxSize = NSMakeSize(500, 10000);
         [_settings center];
     }
     [_settings makeKeyAndOrderFront:nil];
@@ -237,7 +282,12 @@
     if ([item.identifier hasPrefix:@"find_"]) [_find refresh];
 }
 
-- (void)find:(nullable id)sender { [_find open]; }
+- (void)find:(nullable id)sender {
+    [_window makeKeyAndOrderFront:nil];
+    [_find open];
+}
+
+- (void)showHelp:(nullable id)sender { [self openLink:@"https://github.com/welshofer/Drum#using-drum"]; }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (!_core.app) return item.action != @selector(command:);
@@ -291,6 +341,9 @@
     [edit addItemWithTitle:@"Find…" action:@selector(find:) keyEquivalent:@"f"].target = self;
     [edit addItem:[self item:@"Find Next" does:@"find_next" key:@"g" flags:cmd]];
     [edit addItem:[self item:@"Find Previous" does:@"find_previous" key:@"G" flags:shift]];
+    [edit addItem:NSMenuItem.separatorItem];
+    [edit addItem:[self item:@"Use Option as Meta Key" does:@"option_as_meta" key:@"o" flags:option]];
+    [edit addItem:[self item:@"Clear to Start" does:@"clear" key:@"k" flags:cmd]];
 
     NSMenu *view = add(@"View");
     [view addItem:[self item:@"Increase Font Size" does:@"zoom_in" key:@"+" flags:cmd]];
@@ -301,20 +354,25 @@
     [view addItem:[self item:@"Decrease Font Size" does:@"zoom_out" key:@"-" flags:cmd]];
     [view addItem:[self item:@"Reset Font Size" does:@"zoom_reset" key:@"0" flags:cmd]];
     [view addItem:NSMenuItem.separatorItem];
+    NSString *(^named)(unichar) = ^(unichar key) { return [NSString stringWithCharacters:&key length:1]; };
+    [view addItem:[self item:@"Scroll to Top" does:@"scroll_top" key:named(NSHomeFunctionKey) flags:cmd]];
+    [view addItem:[self item:@"Scroll to Bottom" does:@"scroll_bottom" key:named(NSEndFunctionKey) flags:cmd]];
+    [view addItem:[self item:@"Page Up" does:@"page_up" key:named(NSPageUpFunctionKey) flags:cmd]];
+    [view addItem:[self item:@"Page Down" does:@"page_down" key:named(NSPageDownFunctionKey) flags:cmd]];
+    [view addItem:NSMenuItem.separatorItem];
     [view addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"].keyEquivalentModifierMask = cmd | NSEventModifierFlagControl;
 
     NSMenu *tube = add(@"Tube");
     [tube addItem:[self item:@"Power Cycle" does:@"power_cycle" key:@"r" flags:cmd]];
+    [tube addItem:[self item:@"Reset Terminal" does:@"reset_terminal" key:@"r" flags:option]];
     [tube addItem:[self item:@"Retry Shell" does:@"retry_shell" key:@"R" flags:shift]];
-    [tube addItem:NSMenuItem.separatorItem];
-    [tube addItem:[self item:@"Clear Scrollback" does:@"clear" key:@"k" flags:cmd]];
-    [tube addItem:[self item:@"Option Key Sends Meta" does:@"option_as_meta" key:@"o" flags:option]];
 
     NSMenu *window = add(@"Window");
     [window addItemWithTitle:@"Minimize" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
     [window addItemWithTitle:@"Zoom" action:@selector(performZoom:) keyEquivalent:@""];
     NSApp.windowsMenu = window;
     NSMenu *help = add(@"Help");
+    [help addItemWithTitle:@"Drum Help" action:@selector(showHelp:) keyEquivalent:@"?"].target = self;
     NSApp.helpMenu = help;
     return bar;
 }

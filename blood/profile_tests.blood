@@ -78,4 +78,11 @@ test "the saved list keeps what it can read" {
     assert load_profiles(save_profiles(factory_profiles())).len() == 0
 }
 
+test "names stay apart, however long, and make file names" {
+    assert distinct_name("Tube", ["tube", "TUBE 2"]) == "Tube 3" && distinct_name("Tube", ["Other"]) == "Tube"
+    let long = "é".repeat(64)
+    assert distinct_name(long, [long.clone()]) == "${"é".repeat(62)} 2"
+    assert file_name("..a/b:c") == "a-b-c" && file_name("...") == "Drum Appearance" && file_name("é".repeat(200)).len() <= 250
+}
+
 priv fn cleaned(s: str) -> str { valid_name(s) catch { _ => "refused" } }

@@ -64,9 +64,20 @@
 }
 
 - (void)open {
+    BOOL fresh = self.hidden;
     self.hidden = NO;
     [_core set:@"find" on:YES];
-    if (_field.stringValue.length) [self search:nil];
+    // Start with the selection when it is on one line; a longer one is left alone.
+    NSString *seed = [_core text:@"find_seed"];
+    if (seed.length && ![seed isEqual:_field.stringValue]) {
+        _field.stringValue = seed;
+        [self search:nil];
+    } else if (fresh && !seed.length && ![_core can:@"copy"]) {
+        [self search:nil];
+    } else {
+        [_core command:@"find_count"];
+        [self refresh];
+    }
     [self.window makeFirstResponder:_field];
 }
 
@@ -77,7 +88,10 @@
     [self refresh];
 }
 
-- (void)refresh { _status.stringValue = [_core text:@"find"]; }
+- (void)refresh {
+    _status.stringValue = [_core text:@"find"];
+    if (_moved) _moved([_core is:@"find_low"]);
+}
 
 - (void)next:(nullable id)sender {
     [_core command:@"find_next"];
@@ -96,8 +110,9 @@
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)text doCommandBySelector:(SEL)selector {
+    // Return looks further back, like the up arrow; Shift-Return looks ahead.
     if (selector == @selector(insertNewline:)) {
-        if (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) [self previous:nil]; else [self next:nil];
+        if (NSApp.currentEvent.modifierFlags & NSEventModifierFlagShift) [self next:nil]; else [self previous:nil];
         return YES;
     }
     if (selector == @selector(cancelOperation:)) {

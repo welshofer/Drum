@@ -1,7 +1,8 @@
 # Every feature, and where it went
 
 This is the Swift app's feature list, taken from its source and tests as well as its README, with
-each item's place in the Blood version and what checks it.
+each item's place in the Blood version and what checks it. It matches the Swift app at commit
+`1151e89` (December 29, 2026).
 
 **Checked by** names a test file (`blood test`, which runs on Linux and macOS and starts real
 shells) or **Mac**, the checks in `tests/Checks.m` (`blood run -- --test`), which need a real
@@ -11,10 +12,17 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
 
 | Feature | Here | Checked by |
 | --- | --- | --- |
-| Login shell from the password database, `-zsh` and `-l`, inherited environment plus `TERM`, `COLORTERM`, `SHELL`, `TERM_PROGRAM`, `LANG` | `shell`, `app`, `mac/Core.m` | shell, app |
+| Login shell from the password database, `-zsh` and `-l`, inherited environment plus `TERM`, `COLORTERM`, `SHELL`, `TERM_PROGRAM` and its version, and `LANG` from the system's language | `shell`, `app`, `mac/System.m` | shell, app |
 | Restart 0.6 s after an exit, with the reason on the tube; stop after five in a minute | `shell`, `app` | shell, app, Mac |
 | Failed launch: message, Retry Shell (⌘⇧R), four attempts | `shell`, `form` | shell |
-| New shells start in the last local directory the shell reported (OSC 7), else home | `place`, `app` | place, app |
+| New shells start where the last one was, asked from the system and OSC 7, if it is still the same folder; else home | `place`, `app`, `mac/System.m` | place, app, Mac |
+| The shell's folder in the title bar | `place`, `app` | app, Mac |
+| Quitting or closing asks first while a program runs in front; background jobs, tmux and screen don't count | `place`, `app`, `mac/App.m` | place, app, Mac |
+| Scrollback of 500, 1,000, 5,000 or 10,000 lines | `history`, `form` | history, form |
+| Clear to Start (⌘K), Reset Terminal (⌘⌥R); modes a dead program left on are cleared | `history`, `form` | history, app |
+| Nothing the last program printed is lost when it exits | `app` | app |
+| Synchronized output shows whole frames | `pane`, `app` | app |
+| Programs can set a title aside and bring it back; focus reports | `tap`, `pane` | tap, app |
 | One running shell through power cycles, CRT on and off, font and profile changes | `app` | app, Mac |
 | Shell ends at quit; a pending restart is cancelled | `app` | app |
 | xterm-256color emulation, alternate screen, 256 and 24-bit colour, wide and combined characters | Blood's `vt` | picture, app |
@@ -23,7 +31,7 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
 | Box drawing, blocks, braille and powerline shapes that join | `cell_art`, `glyphs` | glyphs |
 | Right-to-left text and joined Arabic | `pane`, `glyphs` | picture, glyphs |
 | Progress bar (OSC 9;4) | `pane`, `picture` | picture |
-| Block, underline and bar cursors; blinking; hollow without focus; the letter under a block shown in black | `picture` | picture |
+| Block, underline and bar cursors; blinking, unless the system asks for a still one, and solid while typing; hollow without focus; the letter under a block shown in black | `picture` | picture |
 | Resize reflows text and tells the shell | `pane`, `app` | app |
 | Window title from the shell | `app` | app, Mac |
 
@@ -31,19 +39,21 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
 
 | Feature | Here | Checked by |
 | --- | --- | --- |
-| Control, Option as Meta, function, arrow, page and keypad keys; application modes; kitty keyboard protocol | `keys`, `vt` | keys |
-| ⌘⌥O switches Option between Meta and accents | `keys`, menu | app |
-| ⌘← and ⌘→ by word | `keys` | keys |
+| Control, Option as Meta, function, arrow, page and keypad keys; application modes; kitty keyboard protocol; Control works in any layout | `keys`, `vt` | keys |
+| ⌘⌥O switches Option between Meta and accents, and the choice is saved | `keys`, `store`, menu | app, form |
+| ⌘← and ⌘→ to the ends of the line, ⌘Delete clears it, ⌥← and ⌥→ by word | `keys` | keys |
+| ⌘Home, ⌘End, ⌘Page Up, ⌘Page Down scroll the history | `form`, menu | form, Mac |
 | Input methods: composed text drawn in place, committed once, candidate window at the caret | `app`, `mac/TerminalView.m` | keys, picture, Mac; **by eye** with a real Japanese or Chinese keyboard |
 | Select by character, word, bracketed expression and line; shift-click; past the edge | `select`, `mouse` | select, mouse |
-| Copy, Paste (bracketed), Select All, context menu | `mac/TerminalView.m`, `vt` | Mac |
-| Mouse reporting to programs, Shift to override; wheel in full-screen programs | `mouse` | mouse |
+| A selection stays on its text while output scrolls, and ends when that text changes | `keeper` | keeper |
+| Copy, Paste (bracketed, without control characters), Select All, context menu, Services, files dropped on the window | `mac/TerminalView.m`, `vt` | Mac |
+| Mouse reporting to programs, Shift to override unless the program asks for it; wheel in full-screen programs | `mouse` | mouse |
 | Click to move the cursor at a prompt (OSC 133) | `prompt`, `mouse` | prompt, mouse |
 | Pointer lands on the character you see through the curve and wobble | `tube` | tube, against CRT.metal's own arithmetic |
 | ⌘-hover shows a link and its real destination, ⌘-click opens it | `links`, `mouse`, `picture` | links, mouse, picture |
 | Web links open; files and other schemes ask with the whole address; script links are refused | `place` | place, app |
 | Programs can't read the clipboard; writing is opt-in, bounded and must be text | `place` | place, app |
-| Find: next, previous, match case, whole word, regular expression | `find`, `mac/FindBar.m` | find, app, Mac |
+| Find: next, previous, match case, whole word, regular expression; counts; starts with the selection; moves off the match | `find`, `mac/FindBar.m` | find, app, Mac |
 | Scroll bar that fades and drags | `picture` | picture |
 
 ## The tube
@@ -72,6 +82,7 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
 | Profile files work in both versions | `profile` | profile |
 | Boot tone, bell, key click, flyback whine and hum, off at first, each with a volume and preview | `sound`, `mac/Sound.m` | sound, form, Mac; **by ear** |
 | Mains and flyback pitch; loops fade; silence when Drum is in the background or off | `sound` | sound |
+| Dock badge and bounce for a bell in the background, with a switch | `app`, `mac/App.m` | app, form |
 | Bell only for a real BEL; clicks only for typing in the terminal | `app` | app |
 
 ## Accessibility and the window
@@ -83,9 +94,8 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
 
 ## What this version improves
 
-- **Search that shows its work.** ⌘F, ⌘G and ⌘⇧G are in the Edit menu, every match is lit, the count
-  keeps up with new output, and searches cross wrapped lines.
-- **Twenty times the scrollback.** 10,000 lines instead of 500.
+- **Search that shows its work.** Every match is lit, the count keeps up with new output, and
+  searches cross wrapped lines.
 - **Readable colour in monochrome.** Text on a coloured background goes dark when one phosphor would
   hide it, and a program's black background stays black.
 - **Less work per frame.** The GPU draws the characters, where the Swift app captures its view as a
@@ -95,14 +105,13 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
   when the file exists.
 - **Better selection.** It snaps to the nearest gap between characters, words continue across a wrap,
   and a triple click takes the whole wrapped line.
-- **Drop files** on the window to type their paths, quoted for the shell.
 - **Password prompts are protected.** While a program reads a password, other apps can't read the
   keyboard.
-- **A clean terminal for each new shell.** A program that dies holding the mouse or a hidden cursor
-  no longer leaves them to the next one.
-- **⌘Delete** clears the line, page keys go to full-screen programs, and **⌘K** clears the scrollback.
 - **Hostile output can't stall it.** Link and search patterns run in bounded time.
 - **Testable anywhere.** The rules run on Linux with real shells, and the shaders can be drawn there too.
+
+The first version of this list also had dropped files, ⌘K, ⌘Delete, a longer scrollback and a clean
+terminal for each new shell. The Swift app has since gained them too.
 
 ## Not carried over
 

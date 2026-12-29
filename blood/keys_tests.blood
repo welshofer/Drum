@@ -62,8 +62,40 @@ test "page keys scroll the picture until a program wants them" {
 
 test "command arrows and delete edit the line" {
     let t = vt.Terminal.new(24, 80)
-    assert sent(t, fixed(123, MOD_COMMAND)) == "\u{1B}b" && sent(t, fixed(124, MOD_COMMAND)) == "\u{1B}f"
+    assert sent(t, fixed(123, MOD_COMMAND)) == "\u{01}" && sent(t, fixed(124, MOD_COMMAND)) == "\u{05}"
     assert sent(t, fixed(51, MOD_COMMAND)) == "\u{15}" && sent(t, letter("q", MOD_COMMAND)) == ""
+    assert sent(t, fixed(123, MOD_COMMAND | MOD_SHIFT)) == "" && sent(t, fixed(123, MOD_COMMAND | MOD_OPTION)) == ""
+    t.feed_str("\u{1B}[?1049h")
+    assert sent(t, fixed(123, MOD_COMMAND)) == "\u{1B}[H" && sent(t, fixed(124, MOD_COMMAND)) == "\u{1B}[F"
+    t.feed_str("\u{1B}[?1h")
+    assert sent(t, fixed(123, MOD_COMMAND)) == "\u{1B}OH" && sent(t, fixed(51, MOD_COMMAND)) == "\u{15}"
+    t.feed_str("\u{1B}[>1u")
+    assert sent(t, fixed(123, MOD_COMMAND)) == "\u{1B}[1;9D"
+}
+
+test "control works in every layout" {
+    let t = vt.Terminal.new(24, 80)
+    let russian = KeyPress { code: 8, mods: MOD_CTRL, text: "\u{03}", shifted: "с", base: "с" }
+    assert sent(t, russian) == "\u{03}"
+    assert sent(t, KeyPress { code: 27, mods: MOD_CTRL, text: "-", shifted: "-", base: "-" }) == "\u{1F}"
+    assert sent(t, KeyPress { code: 44, mods: MOD_CTRL, text: "/", shifted: "/", base: "/" }) == "\u{1F}"
+    // ] is Option and 6 on a German keyboard.
+    let bracket = KeyPress { code: 22, mods: MOD_CTRL | MOD_OPTION, text: "6", shifted: "6", base: "6", plain: "]" }
+    let at = KeyContext { modes: t.modes(), kitty: t.kitty_flags(), meta: false }
+    assert bracket.route(at) == .Bytes("\u{1D}") && !(bracket.route(KeyContext { meta: true, ..at }) == .Bytes("\u{1D}"))
+    t.feed_str("\u{1B}[>1u")
+    assert sent(t, KeyPress { base: "c", shifted: "c", ..russian }) == "\u{1B}[99;5u"
+}
+
+test "keys that type nothing act as meta whichever way option is set" {
+    let t = vt.Terminal.new(24, 80)
+    let at = KeyContext { modes: t.modes(), kitty: t.kitty_flags(), meta: false }
+    for (code, want) in [(123u32, "\u{1B}[1;3D"), (51, "\u{1B}\u{7F}"), (36, "\u{1B}\r")] {
+        match fixed(code, MOD_OPTION).route(at) {
+            .Encode(ev) => { assert t.encode_key(ev, .Both).into_str_lossy() == want },
+            _ => { assert false },
+        }
+    }
 }
 
 test "the keypad types digits until a program asks for the other kind" {

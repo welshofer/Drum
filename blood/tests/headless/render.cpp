@@ -123,7 +123,7 @@ int main(int argc, char **argv) {
     float w = std::stof(argv[2]), h = std::stof(argv[3]), scale = std::stof(argv[4]), moment = -1;
     char host[256] = "";
     gethostname(host, sizeof host);
-    std::string open = "{\"home\":\"/tmp\",\"hostname\":\"" + std::string(host) + "\",\"shell\":\"/bin/bash\",\"bash\":true,\"lang\":true}";
+    std::string open = "{\"home\":\"/tmp\",\"hosts\":\"" + std::string(host) + "\",\"shell\":\"/bin/bash\",\"shell_runs\":true,\"bash\":true,\"lang\":\"\"}";
     uint64_t app = drum_open(S(open));
     std::string find;
     for (int i = 6; i < argc; i++) {

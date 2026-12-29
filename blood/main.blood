@@ -60,9 +60,9 @@ priv fn bundle(name: str, entry: str, identity: str) -> str needs { std.sys.Proc
         "clang", "-fobjc-arc", "-Os", "-Wl,-dead_strip", "-std=gnu17", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"
         "-mmacosx-version-min=26.0", "-Itarget", "-Imac", entry.clone(),
     ]
-    for part in ["App", "Core", "FindBar", "Form", "Glyphs", "Renderer", "Sound", "TerminalView"] { args.push("mac/$part.m") }
+    for part in ["App", "Core", "FindBar", "Form", "Glyphs", "Renderer", "Sound", "System", "TerminalView"] { args.push("mac/$part.m") }
     args.push("target/libDrum.a")
-    for framework in ["AppKit", "AVFAudio", "Carbon", "CoreText", "ImageIO", "Metal", "QuartzCore", "UniformTypeIdentifiers"] {
+    for framework in ["Accessibility", "AppKit", "AVFAudio", "Carbon", "CoreText", "ImageIO", "Metal", "QuartzCore", "SystemConfiguration", "UniformTypeIdentifiers"] {
         args.push("-framework")
         args.push(framework.clone())
     }

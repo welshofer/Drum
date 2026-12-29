@@ -3,21 +3,38 @@
 /// the effects that come back.
 namespace drum
 
-pub const VERSION: str = "0.1.0"
 /// Off, a breath, and on again.
 pub const CYCLE_PAUSE: f64 = 0.36
 pub const QUIT_PAUSE: f64 = 0.34
 /// Live search re-reads the scrollback at most this often while output pours in.
 pub const FIND_REFRESH: f64 = 0.25
+/// Points of the text that the find bar covers at either end.
+pub const FIND_BAR: f32 = 34.0
+
+/// How soon after output to look where the shell is, and how often to look while a program runs.
+pub const LOOK_SOON: f64 = 0.2
+pub const LOOK_AGAIN: f64 = 1.0
+/// A network volume that stopped answering must not hold up the next shell.
+pub const PATIENCE: f64 = 2.0
 
 /// What the host found on this Mac when it started.
 pub struct Place {
     pub home: str = "/"
-    pub hostname: str = ""
+    /// This Mac's names, one to a line.
+    pub hosts: str = ""
     pub shell: str = "/bin/zsh"
-    pub has_lang: bool = true
+    /// Whether that is a program that can run.
+    pub shell_runs: bool = true
+    /// For programs, when the system passed none on.
+    pub lang: str = ""
     pub has_bash: bool = true
+    pub version: str = ""
 }
+
+/// Where the shell was, as it reported or as the system saw it. `file` tells that folder from
+/// another one that has taken its name since; a report doesn't say.
+@derive(Eq, Show)
+pub struct Folder { pub path: str, pub file: str }
 
 @derive(Copy, Eq, Show)
 pub enum Quit { No, Fading(f64), Now }
@@ -35,6 +52,14 @@ pub struct App {
     pub clipboard_writes: bool = false
     pub meta: bool = true
     pub title: str = "Drum"
+    /// The shell's folder, for the title bar.
+    pub subtitle: str = ""
+    /// A program that would end with the terminal is in front.
+    pub busy: bool = false
+    /// Show a bell in the Dock when it rings behind another app.
+    pub dock_bell: bool = true
+    /// The last look that a profile or a tube reset replaced and that no profile holds.
+    pub unsaved: Option<Appearance> = .None
     pub visible: bool = true
     pub active: bool = false
     pub quit: Quit = .No
@@ -46,10 +71,20 @@ pub struct App {
     pub frame: Frame
     priv drawn: Drawn = Drawn {}
     priv pty: Option<pty.Pty> = .None
-    priv directory: Option<str> = .None
+    priv folder: Option<Folder> = .None
+    priv reports: u64 = 0
+    priv reports_then: u64 = 0
+    priv look_at: Option<f64> = .None
+    priv started: Option<f64> = .None
+    priv shell_name: str = ""
+    /// The host is asking whether the folder and the shell are still there; until when to wait.
+    priv checking: Option<f64> = .None
+    priv rung: bool = false
     priv cycle_at: Option<f64> = .None
     priv find_at: f64 = -10.0
     priv find_revision: u64 = 0
+    /// Which selection is a match; people can have made another one since.
+    priv matched: Option<u64> = .None
     priv secret: bool = false
 }
 
@@ -62,7 +97,12 @@ pub fn App.new(move place: Place, saved: Saved) -> App {
     let a = App {
         pane: Pane.new(look.crt), place, shell: Shell {}, tube: Tube {}, audio: Audio.new(saved.sounds()), look
         profiles: saved.profiles(), clipboard_writes: saved.clipboard, reply: std.bytes.Bytes.new()
-        access: Access {}, frame: Frame.new()
+        access: Access {}, frame: Frame.new(), meta: saved.meta(), dock_bell: saved.dock_bell
+    }
+    a.pane.keep_lines(saved.history())
+    // The next change to the list rewrites it, so what this version can't read is kept aside first.
+    if saved.get("profiles.v1") is .Some(json) && !all_readable(std.bytes.of_str(json), a.profiles.len()) {
+        a.save("profiles.v1.recovery", json)
     }
     // Write back whatever was migrated or repaired, as the Swift app does.
     a.save_look()
@@ -125,15 +165,41 @@ pub fn App.save_profile_list(mut a: App) { a.save("profiles.v1", save_profiles(a
 
 // The shell.
 
-/// Start a shell unless one is running or starting has been given up on.
-pub fn App.start(mut a: App) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
+/// Start a shell unless one is running or starting has been given up on. All but the first start
+/// where the last one was, if that folder still answers.
+pub fn App.start(mut a: App, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
+    if !a.shell.can_start() || a.checking.is_some() { return }
+    a.shell.restart_at = .None
+    if a.started.is_none() {
+        a.launch(a.place.home, now)
+        return
+    }
+    let last = a.folder.clone() ?? Folder { path: "", file: "" }
+    a.checking = .Some(now + PATIENCE)
+    a.effect("check", [("path", last.path), ("file", last.file), ("shell", a.place.shell.clone())])
+}
+
+/// The host's answer to `check`.
+pub fn App.checked(mut a: App, folder: bool, shell: bool, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
+    if a.checking.is_none() { return }
+    a.checking = .None
+    a.place.shell_runs = shell
+    let path = match a.folder { .Some(f) => if folder { f.path.clone() } else { a.place.home.clone() }, .None => a.place.home.clone() }
+    a.launch(path, now)
+}
+
+priv fn App.launch(mut a: App, path: str, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
     if !a.shell.can_start() { return }
-    let (program, args) = shell_command(a.place.shell, a.place.has_bash)
+    // A login shell can disappear, for example when Homebrew removes it. Without another one there
+    // would be no terminal to repair that from.
+    let shell = if a.place.shell_runs { a.place.shell.clone() } else { "/bin/zsh" }
+    if !a.place.shell_runs { a.pane.say("[${a.place.shell} is not a program that can run; using $shell]\r\n") }
+    let (program, args) = shell_command(shell, a.place.has_bash)
     let size = a.pane.term.size()
     let cell = a.pane.cell
     let options = pty.SpawnOptions {
-        cwd: launch_dir(a.directory, a.place.home)
-        env: .Overlay { set: shell_env(a.place.shell, VERSION, a.place.has_lang) }
+        cwd: path.clone()
+        env: shell_env(shell, a.place.version, a.place.lang)
         size: pty.WinSize {
             rows: size.rows.to_u16(), cols: size.cols.to_u16()
             xpixel: (size.cols.to_u32() * cell.w).to_u16(), ypixel: (size.rows.to_u32() * cell.h).to_u16()
@@ -143,9 +209,46 @@ pub fn App.start(mut a: App) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
     let ok = born.is_some()
     if move born is .Some(p) { a.hold(.Some(move p)) }
     let line = a.shell.launched(ok)
+    a.started = .Some(now)
+    a.shell_name = ""
     if ok { a.effect("shell", []) }
     if !line.is_empty() { a.pane.say(line) }
+    a.show_folder(path)
 }
+
+priv fn App.show_folder(mut a: App, path: str) {
+    let name = folder_name(path, a.place.home)
+    if name == a.subtitle { return }
+    a.subtitle = name
+    a.effect("subtitle", [("text", a.subtitle.clone())])
+}
+
+/// What the host saw of the shell: which program is in front of it, and the folder it is in. The
+/// system tells nobody when either changes, so Drum looks shortly after output, when a prompt may
+/// have followed a `cd`, and once a second while a program runs.
+pub struct Seen {
+    pub pid: u32
+    pub shell: str = ""
+    pub program: str = ""
+    pub shells_group: bool = false
+    pub path: str = ""
+    pub file: str = ""
+}
+
+pub fn App.saw(mut a: App, seen: Seen, now: f64) {
+    if !a.shell.running || seen.pid != a.pid() { return }
+    let since = now - (a.started ?? now)
+    // What a login script has put in its place by then is the shell, whatever it is called.
+    if a.shell_name.is_empty() && since >= LOOK_AGAIN { a.shell_name = seen.shell.clone() }
+    a.busy = !a.shell_name.is_empty() && is_busy(seen.program, seen.shells_group, a.shell_name)
+    if a.shell_name.is_empty() { a.look_by(now + LOOK_AGAIN - since) } else if a.busy { a.look_by(now + LOOK_AGAIN) }
+    // A report that came while the host was looking is newer.
+    if seen.path.is_empty() || a.reports != a.reports_then { return }
+    a.folder = .Some(Folder { path: seen.path.clone(), file: seen.file.clone() })
+    a.show_folder(seen.path)
+}
+
+priv fn App.look_by(mut a: App, at: f64) { a.look_at = .Some(std.f64.min(a.look_at ?? at, at)) }
 
 /// Swap the shell's pipe, letting go of the old one properly.
 priv fn App.hold(mut a: App, move next: Option<pty.Pty>) needs { pty.PtySys, std.os.Libc } {
@@ -180,6 +283,7 @@ pub fn App.read(mut a: App, now: f64) -> bool needs { std.sys.Fs, pty.PtySys, st
         a.pane.feed(buf.view_of(), now)
         a.heed()
         a.watch_for_secrets()
+        a.look_by(now + LOOK_SOON)
     }
     a.flush()
     if !more { a.reap(now) }
@@ -192,18 +296,37 @@ pub fn App.read(mut a: App, now: f64) -> bool needs { std.sys.Fs, pty.PtySys, st
 /// Notice an exit once the last of the output is on the tube.
 priv fn App.reap(mut a: App, now: f64) needs { pty.PtySys, std.os.Libc } {
     let done: Option<pty.ExitStatus> = .None
+    let last = std.bytes.Bytes.new()
     match move std.mem.replace(mut a.pty, .None) {
         .Some(p) => {
             done = p.try_wait()
+            // What it wrote between the last look and its end belongs on the screen it was meant for.
+            if done.is_some() {
+                let more = true
+                while more && last.len() < 1_048_576 {
+                    let n = p.read_within(mut last, std.time.millis(0)) catch { std.sys.IoError { .. } => 0 }
+                    if n == 0 { more = false }
+                }
+            }
             a.hold(.Some(move p))
         },
         .None => {},
     }
     let .Some(status) = done else { return }
+    if last.len() > 0 {
+        a.pane.feed(last.view_of(), now)
+        a.heed()
+    }
     a.hold(.None)
     a.effect("shell_gone", [])
     if a.secret { a.set_secret(false) }
-    a.pane.say(AFTER_EXIT)
+    a.busy = false
+    a.look_at = .None
+    // The program that went may have left the screen switched, the mouse captured, its colours or
+    // the cursor hidden. The next shell gets a clean terminal and the same text and history.
+    a.pane.reset_modes()
+    let _ = a.pane.go_below_text()
+    a.heed()
     let line = a.shell.exited(status, now)
     if !line.is_empty() { a.pane.say(line) }
 }
@@ -238,11 +361,7 @@ priv fn send_some(mut p: pty.Pty, bytes: [u8]) -> u64 needs { pty.PtySys, std.os
     sent
 }
 
-/// The program that went may have left the screen switched, the mouse captured, or the cursor
-/// hidden. The next shell gets a clean terminal and the same scrollback.
-priv const AFTER_EXIT: str = "\u{1B}[?1049l\u{1B}[!p\u{1B}[?1000;1002;1003;1006;1015;1016;1004;2004;2026l\u{1B}[=0u\u{1B}[0m\u{1B}[?25h\u{1B}[1 q\u{1B}]8;;\u{07}"
-
-pub fn App.heed(mut a: App) needs { std.sys.Fs } {
+pub fn App.heed(mut a: App) {
     let notices = std.mem.replace(mut a.pane.notices, [])
     for n in notices {
         match n {
@@ -250,10 +369,18 @@ pub fn App.heed(mut a: App) needs { std.sys.Fs } {
                 let cues: Vec<Cue> = []
                 a.audio.play(.Bell, mut cues)
                 a.cues(cues)
-                a.effect("bell", [])
+                // Programs can ring thousands of times. Only the first one behind another app counts.
+                if !a.active && !a.rung {
+                    a.rung = true
+                    if a.dock_bell { a.effect("dock", [("bell", "on")]) }
+                }
             },
             .Title(t) => a.set_title(t),
-            .Directory(d) => a.directory = reported_dir(d, a.place.hostname),
+            .Directory(d) => if reported_dir(d, a.place.hosts) is .Some(path) {
+                a.show_folder(path)
+                a.folder = .Some(Folder { path, file: "" })
+                a.reports += 1
+            },
             .Clipboard(b) => if clipboard_write(b, a.clipboard_writes) is .Some(text) { a.effect("copy", [("text", text)]) },
             // Notifications and pointer shapes: programs don't get to interrupt or disguise.
             .Notify { .. } | .Pointer(_) => {},
@@ -268,7 +395,7 @@ priv fn App.set_title(mut a: App, t: str) {
     a.effect("title", [("text", a.title.clone())])
 }
 
-pub fn App.cwd(a: App) -> str { a.directory.clone() ?? "" }
+pub fn App.cwd(a: App) -> str { match a.folder { .Some(f) => f.path.clone(), .None => "" } }
 
 /// A shell asking for a password turns echo off. While it does, keep other apps from
 /// watching the keyboard.
@@ -298,7 +425,7 @@ pub fn App.key(mut a: App, k: KeyPress, now: f64) -> u32 needs { pty.PtySys, std
     }
     let out = match k.route(a.pane.key_context(a.meta)) {
         .Encode(e) => {
-            let bytes = a.pane.term.encode_key(e, if a.meta { .Both } else { .None })
+            let bytes = a.pane.term.encode_key(e, .Both)
             a.type_bytes(bytes.view_of(), k.action, now)
             KEY_TAKEN
         },
@@ -312,13 +439,18 @@ pub fn App.key(mut a: App, k: KeyPress, now: f64) -> u32 needs { pty.PtySys, std
             KEY_TAKEN
         },
         .ToggleMeta => {
-            a.meta = !a.meta
+            a.set_meta(!a.meta)
             KEY_TAKEN
         },
         .Ignore => KEY_IGNORED,
     }
     a.flush()
     out
+}
+
+pub fn App.set_meta(mut a: App, on: bool) {
+    a.meta = on
+    a.save("optionAsMeta", if on { "true" } else { "false" })
 }
 
 /// A key-up report is not typing: it leaves the selection and the scroll position alone.
@@ -333,7 +465,7 @@ priv fn App.type_bytes(mut a: App, bytes: [u8], action: vt.KeyAction, now: f64) 
 
 pub fn App.modifier(mut a: App, code: u32, mods: u32, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
     if modifier_event(code, mods, a.pane.key_context(a.meta)) is .Encode(e) {
-        a.pane.outbox.push_bytes(a.pane.term.encode_key(e, if a.meta { .Both } else { .None }).view_of())
+        a.pane.outbox.push_bytes(a.pane.term.encode_key(e, .Both).view_of())
         a.flush()
     }
     a.pane.mouse.command = mods & MOD_COMMAND != 0
@@ -396,6 +528,10 @@ pub fn App.focus(mut a: App, on: bool, now: f64) needs { pty.PtySys, std.os.Libc
 
 pub fn App.activate(mut a: App, on: bool) needs { pty.PtySys } {
     a.active = on
+    if on && a.rung {
+        a.rung = false
+        a.effect("dock", [("bell", "")])
+    }
     let cues: Vec<Cue> = []
     a.audio.set_active(on, mut cues)
     a.cues(cues)
@@ -428,7 +564,7 @@ pub fn App.power(mut a: App, on: bool, now: f64) needs { std.sys.Fs, pty.PtySys,
     let cues: Vec<Cue> = []
     a.audio.set_powered(on, mut cues)
     a.cues(cues)
-    if on { a.start() }
+    if on { a.start(now) }
 }
 
 pub fn App.cycle(mut a: App, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
@@ -442,6 +578,8 @@ pub fn App.cycle(mut a: App, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Li
 pub fn App.ask_quit(mut a: App, system: bool, now: f64) -> bool needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
     a.shell.closing = true
     a.shell.restart_at = .None
+    a.checking = .None
+    a.look_at = .None
     a.cycle_at = .None
     match move std.mem.replace(mut a.pty, .None) {
         .Some(p) => {
@@ -463,7 +601,13 @@ pub fn App.ask_quit(mut a: App, system: bool, now: f64) -> bool needs { std.sys.
 
 /// Do whatever has come due.
 pub fn App.tick(mut a: App, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
-    if a.shell.restart_due(now) { a.start() }
+    if a.shell.restart_due(now) { a.start(now) }
+    if a.checking is .Some(at) && now >= at { a.checked(false, a.place.shell_runs, now) }
+    if a.look_at is .Some(at) && now >= at {
+        a.look_at = .None
+        a.reports_then = a.reports
+        if a.shell.running { a.effect("watch", []) }
+    }
     if a.cycle_at is .Some(at) && now >= at {
         a.cycle_at = .None
         a.power(true, now)
@@ -474,6 +618,7 @@ pub fn App.tick(mut a: App, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Lib
     }
     if a.audio.preview_deadline() is .Some(at) && now >= at { a.end_preview() }
     a.pane.mouse_tick(now)
+    a.pane.look_at_selection(now)
     a.pane.expire(now)
     a.refresh_find(now)
     a.flush()
@@ -490,13 +635,14 @@ pub fn App.end_preview(mut a: App) {
 /// An idle, still terminal costs no wake-ups.
 pub fn App.next(a: App, now: f64) -> f64 {
     let soonest: f64 = 1e12
-    let due = [a.shell.restart_at, a.cycle_at, a.audio.preview_deadline(), a.pane.mouse.autoscroll_at]
+    let due = [a.shell.restart_at, a.cycle_at, a.audio.preview_deadline(), a.pane.mouse.autoscroll_at, a.checking, a.look_at, a.pane.keeper.look_at]
     for d in due { if d is .Some(at) { soonest = std.f64.min(soonest, at) } }
     if a.quit is .Fading(at) { soonest = std.f64.min(soonest, at) }
     if a.pane.mouse.prompt_click is .Some((_, at)) { soonest = std.f64.min(soonest, at) }
     if a.pane.outbox.len() > 0 { soonest = std.f64.min(soonest, now + 0.01) }
     if a.visible {
         if a.moving(now) { return 0.0 }
+        if a.pane.holding(now) { soonest = std.f64.min(soonest, a.pane.held_since + HOLD) }
         if a.drawn.blinks && a.pane.focused { soonest = std.f64.min(soonest, (std.f64.floor(now / TEXT_BLINK) + 1.0) * TEXT_BLINK) }
         if a.pane.focused && a.pane.caret() is .Some(c) && c.blink {
             let since = a.pane.caret_since
@@ -511,13 +657,17 @@ pub fn App.next(a: App, now: f64) -> f64 {
 
 /// Whether the next frame would differ from the last.
 priv fn App.moving(a: App, now: f64) -> bool {
-    let fading = a.pane.scroll_shown(now)
-    a.drawn.revision != a.pane.revision || a.drawn.lively || a.pane.flashing(now)
-        || a.tube.power is .Rising(_) || a.tube.power is .Falling(_)
-        || (fading > 0.0 && fading < 1.0) || (a.pane.progress is .Some(x) && x.amount.is_none())
+    let glass = a.tube.power is .Rising(_) || a.tube.power is .Falling(_)
         || (a.look.crt.for_rendering(a.pane.resizing, a.pane.reduce_motion).wobbling() && a.tube.is_on())
+    if a.held(now) { return glass }
+    let fading = a.pane.scroll_shown(now)
+    glass || a.drawn.revision != a.pane.revision || a.drawn.lively || a.pane.flashing(now)
+        || (fading > 0.0 && fading < 1.0) || (a.pane.progress is .Some(x) && x.amount.is_none())
         || a.drawn != a.now_drawn(now)
 }
+
+/// The last whole picture stays while a program draws the next one in one go.
+priv fn App.held(a: App, now: f64) -> bool { a.pane.holding(now) && a.drawn.revision != 0 }
 
 priv fn App.now_drawn(a: App, now: f64) -> Drawn {
     let caret = match a.pane.caret() { .Some(c) => a.pane.caret_lit(c, now), .None => false }
@@ -535,8 +685,9 @@ pub const FRAME_DARK: u32 = 4
 /// leaves the text and its glow as they were.
 pub fn App.draw(mut a: App, now: f64) -> u32 {
     let _ = a.tube.step(now)
-    a.pane.note_changes(now)
     let flags: u32 = 0
+    if a.held(now) { return if a.tube.power is .Off { FRAME_DARK } else { 0 } }
+    a.pane.note_changes(now)
     let next = a.now_drawn(now)
     if next != a.drawn || a.drawn.lively || a.drawn.revision != a.pane.revision {
         if a.drawn.revision != a.pane.revision { a.drawn.blinks = a.pane.has_blinking_text() }
@@ -562,38 +713,63 @@ pub fn App.uniforms(a: App, now: f64) -> [f32; 28] {
 pub fn App.search(mut a: App, query: str, options: FindOptions, now: f64) {
     a.pane.find.query = query.clone()
     a.pane.find.options = options
+    a.look_for(.Here, now)
+}
+
+/// Finds a match from where people are and selects it, ready to copy.
+pub fn App.look_for(mut a: App, way: Way, now: f64) {
     a.pane.find.search(screen(a.pane.term), a.pane.revision)
-    a.pane.find.nearest(screen(a.pane.term).viewport_abs_row(a.pane.term.rows() - 1))
+    a.pane.find.go(way, a.pane.picked())
     a.find_at = now
-    a.find_revision = a.pane.revision
-    a.show_match(now)
-}
-
-pub fn App.step_find(mut a: App, by: i64, now: f64) {
-    a.pane.find.step(by)
-    a.show_match(now)
-}
-
-/// Bring the current match into view, near the middle, if it isn't already showing.
-priv fn App.show_match(mut a: App, now: f64) {
-    if a.pane.find.current is .Some(i) && i < a.pane.find.matches.len() {
+    if a.pane.find.current is .Some(i) {
+        a.pane.pick(.Some(a.pane.find.ends(i)))
+        a.matched = .Some(a.pane.picks)
+        // Bring it near the middle, if it isn't already showing.
         let row = a.pane.find.matches[i][0].row
         let s = screen(a.pane.term)
         let top = s.viewport_abs_row(0)
         if row < top || row >= top + s.rows { a.pane.scroll((top + s.rows / 2).to_i64() - row.to_i64(), now) }
+    } else if a.match_is_selected() {
+        a.pane.pick(.None)
     }
     a.pane.touch()
+    a.find_revision = a.pane.revision
+}
+
+priv fn App.match_is_selected(a: App) -> bool { a.matched == .Some(a.pane.picks) && a.pane.picked().is_some() }
+
+/// The find bar covers the first lines, and makes way for a match that is there.
+pub fn App.find_is_low(a: App) -> bool {
+    if !a.match_is_selected() { return false }
+    let .Some((first, last)) = a.pane.picked() else { return false }
+    let s = screen(a.pane.term)
+    let top = s.viewport_abs_row(0).to_f32()
+    let h = a.pane.cell.h.to_f32() / a.pane.scale
+    let from = (first.row.to_f32() - top) * h
+    let to = (last.row.to_f32() - top + 1.0) * h
+    from < FIND_BAR && to > 0.0 && to <= s.rows.to_f32() * h - FIND_BAR
+}
+
+/// The matches again, with the selection left alone.
+pub fn App.count_matches(mut a: App, now: f64) {
+    a.pane.find.search(screen(a.pane.term), a.pane.revision)
+    a.pane.find.recall(a.pane.picked())
+    a.pane.touch()
+    a.find_at = now
     a.find_revision = a.pane.revision
 }
 
 /// Output moves the lines, so matches are found again, but not on every byte.
 priv fn App.refresh_find(mut a: App, now: f64) {
     if !a.pane.find.open || a.find_revision == a.pane.revision || now - a.find_at < FIND_REFRESH { return }
-    a.pane.find.search(screen(a.pane.term), a.pane.revision)
-    a.pane.touch()
-    a.find_at = now
-    a.find_revision = a.pane.revision
+    a.count_matches(now)
     a.effect("find", [])
+}
+
+/// What Find starts with: the selection, if that is on one line.
+pub fn App.find_seed(a: App) -> str {
+    let text = a.pane.picked_text()
+    if text.contains("\n") { "" } else { text }
 }
 
 pub fn App.open_find(mut a: App, on: bool) {
@@ -618,17 +794,22 @@ pub fn App.refresh_access(mut a: App) {
     if a.access.revision != a.pane.revision { a.access = Access.of(a.pane.term, a.pane.revision) }
 }
 
-/// Dropped files type their paths, quoted so a shell takes each as one word.
-pub fn App.drop(mut a: App, paths: [str]) needs { pty.PtySys, std.os.Libc } {
+/// Dropped files become arguments, each followed by a space. Refused when a name holds a control
+/// character, which would act as a key press, or when a file vanished while it was dragged.
+pub fn App.drop(mut a: App, paths: [str]) -> bool needs { pty.PtySys, std.os.Libc } {
     let text = ""
-    for p in paths { text.push("${shell_word(p)} ") }
+    for p in paths {
+        if !p.starts_with("/") { return false }
+        for c in p.chars() { if c < 0x20 || (c >= 0x7f && c <= 0x9f) { return false } }
+        text.push("${shell_word(p)} ")
+    }
     a.paste(text)
+    true
 }
 
-/// Letters, digits and ordinary path punctuation go as they are; anything else is escaped, and a
-/// line break has to be quoted.
+/// Letters, digits and ordinary path punctuation go as they are; anything else gets a backslash,
+/// which works in every shell, unlike quotation marks around the path.
 pub fn shell_word(path: str) -> str {
-    if path.contains("\n") { return "'${path.replace("'", "'\\''")}'" }
     let out = std.bytes.Bytes.new()
     for i in 0..path.len() {
         let b = path.byte(i)

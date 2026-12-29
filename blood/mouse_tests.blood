@@ -26,17 +26,17 @@ test "dragging selects, clicking clears, and double and triple clicks take more"
         let p = flat_pane("hello big world")
         let _ = go(mut p, .Down, over(0, 1.2), 1, 0)
         let _ = go(mut p, .Drag, over(0, 4.2), 1, 0)
-        assert p.term.selected_text() == "ell"
+        assert p.picked_text() == "ell"
         let _ = go(mut p, .Drag, over(0, 0.1), 1, 0)
-        assert p.term.selected_text() == "h"
+        assert p.picked_text() == "h"
         let _ = go(mut p, .Up, over(0, 0.1), 1, 0)
         let _ = go(mut p, .Down, over(0, 7.0), 2, 0)
-        assert p.term.selected_text() == "big"
+        assert p.picked_text() == "big"
         let _ = go(mut p, .Drag, over(0, 12.0), 2, 0)
-        assert p.term.selected_text() == "big world"
+        assert p.picked_text() == "big world"
         let _ = go(mut p, .Up, over(0, 12.0), 2, 0)
         let _ = go(mut p, .Down, over(0, 7.0), 3, 0)
-        assert p.term.selected_text() == "hello big world"
+        assert p.picked_text() == "hello big world"
         let _ = go(mut p, .Up, over(0, 7.0), 3, 0)
         let _ = go(mut p, .Down, over(0, 2.0), 1, 0)
         assert p.term.selection().is_none()
@@ -50,10 +50,10 @@ test "shift click moves the near end of a selection" {
         let _ = go(mut p, .Drag, over(0, 9.0), 1, 0)
         let _ = go(mut p, .Up, over(0, 9.0), 1, 0)
         let _ = go(mut p, .Down, over(0, 15.0), 1, MOD_SHIFT)
-        assert p.term.selected_text() == "big world"
+        assert p.picked_text() == "big world"
         let _ = go(mut p, .Up, over(0, 15.0), 1, MOD_SHIFT)
         let _ = go(mut p, .Down, over(0, 0.0), 1, MOD_SHIFT)
-        assert p.term.selected_text() == "hello big world"
+        assert p.picked_text() == "hello big world"
     }
 }
 
@@ -69,7 +69,7 @@ test "programs that ask for the mouse get it, unless shift is held" {
         assert sent_by(mut p) == "\u{1B}[<0;4;2m"
         let _ = go(mut p, .Down, over(0, 0.0), 1, MOD_SHIFT)
         let _ = go(mut p, .Drag, over(0, 2.0), 1, MOD_SHIFT)
-        assert sent_by(mut p) == "" && p.term.selected_text() == "te"
+        assert sent_by(mut p) == "" && p.picked_text() == "te"
         let _ = go(mut p, .Up, over(0, 2.0), 1, MOD_SHIFT)
         p.wheel(2.0, false, over(0, 0.0), 0, 1.0)
         assert sent_by(mut p) == "\u{1B}[<64;1;1M\u{1B}[<64;1;1M"
@@ -140,7 +140,7 @@ test "a prompt click waits for the double click that may follow" {
         let _ = go(mut p, .Up, over(0, 4.0), 1, 0)
         let _ = go(mut p, .Down, over(0, 4.0), 2, 0)
         p.mouse_tick(3.0)
-        assert sent_by(mut p) == "" && p.term.selected_text() == "hello"
+        assert sent_by(mut p) == "" && p.picked_text() == "hello"
     }
 }
 

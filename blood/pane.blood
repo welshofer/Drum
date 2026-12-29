@@ -2,11 +2,12 @@
 /// what is on the screen. The shell process belongs to app.blood.
 namespace drum
 
-pub const SCROLLBACK: u64 = 10_000
 /// New text stays bright this long.
 pub const FLASH: f64 = 0.08
 pub const CARET_BLINK: f64 = 0.25
 pub const TEXT_BLINK: f64 = 0.5
+/// The longest a program may hold back the picture.
+pub const HOLD: f64 = 1.0
 /// How long the scroll bar stays after the last movement, and its fade.
 pub const SCROLL_SHOWN: f64 = 1.5
 pub const SCROLL_FADE: f64 = 0.3
@@ -56,12 +57,26 @@ pub struct Pane {
     /// Bumped whenever the picture would differ.
     pub revision: u64 = 1
     pub caret_since: f64 = 0.0
-    priv tap: Tap
+    /// Lines kept above the screen.
+    pub history: u64 = HISTORY
+    pub keeper: Keeper = Keeper {}
+    /// Counts the selections, so that one can be told from the next.
+    pub picks: u64 = 0
+    pub tap: Tap
+    /// Titles a program has put aside to bring back later.
+    pub titles: Vec<str> = []
+    /// The program wants the mouse even with Shift held.
+    pub shift_taken: bool = false
+    /// The Mac's setting for a cursor that doesn't blink.
+    pub still_caret: bool = false
+    /// Since when a program has asked for its picture to be held back.
+    pub held_since: f64 = -10.0
+    priv caret_was: Option<(u64, u64)> = .None
     priv seen: Vec<vt.RowKey> = []
 }
 
 pub fn Pane.new(crt: Crt) -> Pane {
-    let term = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(24, 80), scrollback: .Lines(SCROLLBACK) })
+    let term = vt.Terminal.with_config(vt.Config { size: vt.GridSize.new(24, 80), scrollback: .Lines(HISTORY) })
     apply_theme(mut term.palette, crt)
     let p = Pane {
         term, atlas: Atlas.new(), crt, find: Find {}, finder: LinkFinder.new(), prompt: Prompt {}, selecting: Selecting {}, mouse: Mouse {}
@@ -69,6 +84,7 @@ pub fn Pane.new(crt: Crt) -> Pane {
     }
     // A blinking block is the tube's own cursor; programs may ask for another.
     p.term.feed_str("\u{1B}[1 q")
+    p.limit_history()
     p
 }
 
@@ -80,6 +96,12 @@ pub fn Pane.set_crt(mut p: Pane, crt: Crt) {
     apply_theme(mut p.term.palette, crt)
     if !crt.enabled { p.clear_flashes() }
     p.touch()
+}
+
+/// The rows were rearranged, which is no news about any of them.
+pub fn Pane.settle_rows(mut p: Pane) {
+    p.seen.clear()
+    p.clear_flashes()
 }
 
 priv fn Pane.clear_flashes(mut p: Pane) { for i in 0..p.flashes.len() { p.flashes[i] = -10.0 } }
@@ -98,7 +120,7 @@ pub fn Pane.arrange(mut p: Pane, stage: Size, scale: f32, cell: Cell) -> bool {
     if p.stage == stage && p.scale == scale && p.cell == cell { return false }
     if p.cell != cell {
         p.atlas.reset(cell)
-        p.term.clear_selection()
+        p.pick(.None)
     }
     p.stage = stage
     p.scale = scale
@@ -108,11 +130,13 @@ pub fn Pane.arrange(mut p: Pane, stage: Size, scale: f32, cell: Cell) -> bool {
     let pixels = vt.PixelSize.new(cols.to_u32() * cell.w, rows.to_u32() * cell.h)
     let same = before == vt.GridSize.new(rows, cols) && p.term.pixel_size() == .Some(pixels)
     if !same {
+        p.budget_history(rows, cols)
         p.term.resize_with_pixels(vt.GridSize.new(rows, cols), .Some(pixels))
+        p.limit_history()
+        p.keeper = Keeper {}
         p.collect()
     }
-    p.seen.clear()
-    p.clear_flashes()
+    p.settle_rows()
     p.hover = .None
     p.touch()
     !same
@@ -120,6 +144,8 @@ pub fn Pane.arrange(mut p: Pane, stage: Size, scale: f32, cell: Cell) -> bool {
 
 /// Shell output. Anything it asks of the outside world lands in `notices` and `outbox`.
 pub fn Pane.feed(mut p: Pane, data: [u8], now: f64) {
+    p.note_selection()
+    let before = p.term.modes()
     let at: u64 = 0
     while true {
         match p.tap.next(data, mut at) {
@@ -135,11 +161,47 @@ pub fn Pane.feed(mut p: Pane, data: [u8], now: f64) {
                 p.prompt.mark(p.tap.body.view_of())
             },
             .Osc(_) => p.show_image(),
+            .TitleAside(on) => p.title_aside(on),
+            .ShiftTaken(on) => { p.shift_taken = on },
             .Done => break,
         }
     }
+    let modes = p.term.modes()
+    // The other screen shows other text in the same place.
+    if modes.screen != before.screen {
+        p.term.primary.selection = .None
+        p.term.alt.selection = .None
+    }
+    if modes.sync_output && !before.sync_output { p.held_since = now }
+    if modes.mouse_tracking == .None { p.shift_taken = false }
+    if !p.history_is_limited() { p.limit_history() }
+    p.watch_selection(now)
     p.collect_at(now)
+    // A program that starts to follow the focus is told where it is now.
+    if modes.focus_events && !before.focus_events { p.outbox.push_bytes(p.term.encode_focus(p.focused).view_of()) }
+    p.follow_caret(now)
     p.touch()
+}
+
+/// A caret that has moved shows at once, and blinks from there.
+priv fn Pane.follow_caret(mut p: Pane, now: f64) {
+    let at: Option<(u64, u64)> = match p.caret() { .Some(c) => .Some((c.row, c.col)), .None => .None }
+    if at != p.caret_was && at.is_some() { p.caret_since = now }
+    p.caret_was = at
+}
+
+/// A program draws in one go: what is there now is not finished. It has a second for that.
+pub fn Pane.holding(p: Pane, now: f64) -> bool { p.term.modes().sync_output && now - p.held_since < HOLD }
+
+/// CSI 22 t puts the title aside and CSI 23 t brings it back, as Vim does around itself.
+priv fn Pane.title_aside(mut p: Pane, on: bool) {
+    // What came before in this piece of output may have changed it.
+    if on {
+        if p.titles.len() < 16 { p.titles.push(p.term.title()) }
+    } else {
+        let old = try { p.titles.pop()? } catch { std.NotFound { .. } => return }
+        p.term.feed_str("\u{1B}]2;$old\u{07}")
+    }
 }
 
 priv fn Pane.show_image(mut p: Pane) {
@@ -152,7 +214,9 @@ priv fn Pane.show_image(mut p: Pane) {
 
 /// Text Drum itself prints on the tube.
 pub fn Pane.say(mut p: Pane, text: str) {
+    p.note_selection()
     p.term.feed_str(text)
+    p.watch_selection(0.0)
     p.touch()
 }
 
@@ -199,15 +263,29 @@ pub fn Pane.to_bottom(mut p: Pane) {
 pub fn Pane.send(mut p: Pane, bytes: [u8]) {
     if bytes.len() == 0 { return }
     p.outbox.push_bytes(bytes)
-    p.term.clear_selection()
+    p.pick(.None)
     p.to_bottom()
     if bytes.len() == 1 && bytes[0] == '\r' { p.prompt.armed = false }
     p.touch()
 }
 
+/// A web page chooses what its Copy button supplies. An embedded end-of-paste marker or ⌃C would
+/// make a shell take the rest for typing, so control characters go, all but tab and line breaks. A
+/// paste without text is still announced: programs then look for a picture on the clipboard.
 pub fn Pane.paste(mut p: Pane, text: str) {
-    p.send(p.term.encode_paste(text).view_of())
+    p.send(p.term.encode_paste(clean_paste(text)).view_of())
 }
+
+pub fn clean_paste(text: str) -> str {
+    let clean = true
+    for c in text.chars() { if is_unsafe_paste(c) { clean = false } }
+    if clean { return text.clone() }
+    let out = std.bytes.Bytes.new()
+    for c in text.chars() { if !is_unsafe_paste(c) { let _ = out.push_scalar(c) } }
+    out.into_str_lossy()
+}
+
+priv fn is_unsafe_paste(c: u32) -> bool { (c < 0x20 && c != 0x09 && c != 0x0a && c != 0x0d) || (c >= 0x7f && c <= 0x9f) }
 
 pub fn Pane.key_context(p: Pane, meta: bool) -> KeyContext {
     KeyContext { modes: p.term.modes(), kitty: p.term.kitty_flags(), meta, composing: !p.marked.is_empty() }

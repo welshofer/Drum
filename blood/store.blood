@@ -5,6 +5,7 @@ namespace drum
 pub struct Saved {
     pub values: Map<str, str>
     pub clipboard: bool = false
+    pub dock_bell: bool = true
 }
 
 pub fn Saved.none() -> Saved { Saved { values: Map.new() } }
@@ -35,9 +36,14 @@ pub fn Saved.appearance(s: Saved) -> Appearance {
     Appearance { crt, preset, face, size: face.valid_size(size ?? face.default_size()) }
 }
 
-pub fn Saved.sounds(s: Saved) -> Sounds {
-    if s.get("sound.v1") is .Some(json) { return Sounds.restore(std.bytes.of_str(json)) ?? Sounds.new() }
-    Sounds.new()
+pub fn Saved.sounds(s: Saved) -> Sounds { Sounds.restore(std.bytes.of_str(s.get("sound.v1") ?? "")) }
+
+/// Whether Option sends Meta, unless it was turned off.
+pub fn Saved.meta(s: Saved) -> bool { bare(s.get("optionAsMeta")) != "false" }
+
+pub fn Saved.history(s: Saved) -> u64 {
+    for n in HISTORIES { if bare(s.get("scrollback")) == "$n" { return n } }
+    HISTORY
 }
 
 pub fn Saved.profiles(s: Saved) -> Vec<Profile> {
@@ -51,13 +57,16 @@ pub fn read_opening(bytes: [u8]) -> (Place, Saved) {
     let saved = Saved.none()
     let v = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => return (place, saved) }
     place.home = text_of(v, "home") ?? place.home
-    place.hostname = text_of(v, "hostname") ?? ""
+    place.hosts = text_of(v, "hosts") ?? ""
     place.shell = text_of(v, "shell") ?? place.shell
-    place.has_lang = flag(v, "lang") ?? true
+    place.shell_runs = flag(v, "shell_runs") ?? true
+    place.lang = text_of(v, "lang") ?? ""
+    place.version = text_of(v, "version") ?? ""
     place.has_bash = flag(v, "bash") ?? false
     saved.clipboard = flag(v, "clipboard") ?? false
+    saved.dock_bell = flag(v, "dock_bell") ?? true
     if v.get_view("saved") is .Some(all) {
-        for key in ["crt.v3", "crt.v2", "crt", "preset", "font", "fontSize", "sound.v1", "profiles.v1"] {
+        for key in ["crt.v3", "crt.v2", "crt", "preset", "font", "fontSize", "sound.v1", "profiles.v1", "optionAsMeta", "scrollback"] {
             if text_of(all, key) is .Some(json) { saved.values.insert(key.clone(), json) }
         }
     }

@@ -4,7 +4,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// The glass: keyboard, mouse, input methods, VoiceOver and the layer the picture lands in.
-@interface DRMTerminalView : NSView <NSTextInputClient, NSMenuItemValidation>
+@interface DRMTerminalView : NSView <NSTextInputClient, NSMenuItemValidation, NSServicesMenuRequestor>
 - (nullable instancetype)initWithCore:(DRMCore *)core error:(NSError **)error;
 - (instancetype)initWithFrame:(NSRect)frame NS_UNAVAILABLE;
 - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_UNAVAILABLE;

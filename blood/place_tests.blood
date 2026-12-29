@@ -1,6 +1,6 @@
 namespace drum
 
-priv fn local(s: str) -> Option<str> needs { std.sys.Fs } { reported_dir(s, "Mac.local") }
+priv fn local(s: str) -> Option<str> { reported_dir(s, "studio\nMac.local") }
 
 priv fn verdict(s: str) -> LinkVerdict needs { std.sys.Fs } { link_verdict(s, "/tmp", "/etc") }
 
@@ -27,16 +27,26 @@ test "files that exist ask first, with or without a position" {
     }
 }
 
-test "only a local directory can be the next shell's home" {
-    provide { std.sys.SystemFs } {
-        assert local("file:///etc") == .Some("/etc") && local("file://localhost/etc") == .Some("/etc")
-        assert local("file://MAC.local/etc") == .Some("/etc")
-        for bad in ["file://server/etc", "file:///etc/passwd", "file:///nope", "/etc", "file://u@localhost/etc", "file:///etc?x", "file:///etc%0A", "https:///etc", ""] {
-            assert local(bad) == .None
-        }
-        assert launch_dir(.Some("/etc"), "/tmp") == "/etc" && launch_dir(.Some("/gone"), "/tmp") == "/tmp"
-        assert launch_dir(.None, "/tmp") == "/tmp"
+test "only a local folder can be the next shell's" {
+    assert local("file:///etc") == .Some("/etc") && local("file://localhost/a%20b") == .Some("/a b")
+    assert local("file://MAC.local/etc") == .Some("/etc") && local("file://Studio/etc") == .Some("/etc")
+    for bad in ["file://server/etc", "/etc", "file://u@localhost/etc", "file:///etc?x", "file:///etc%0A", "https:///etc", ""] {
+        assert local(bad) == .None
     }
+}
+
+test "the title bar shows the end of a folder's path" {
+    assert folder_name("/Users/j", "/Users/j") == "~" && folder_name("/Users/j/Code", "/Users/j") == "~/Code"
+    assert folder_name("/Users/jay", "/Users/j") == "/Users/jay" && folder_name("/tmp", "/") == "/tmp"
+    let long = folder_name("/Users/j/${"é".repeat(80)}", "/Users/j")
+    assert long == "…${"é".repeat(60)}"
+}
+
+test "a program in front counts, the shell and tmux don't" {
+    assert is_busy("vim", false, "zsh") && is_busy("ssh", true, "zsh")
+    assert !is_busy("zsh", true, "zsh") && !is_busy("fish", true, "zsh") && !is_busy("myshell", true, "myshell")
+    assert is_busy("bash", false, "zsh")
+    assert !is_busy("tmux", false, "zsh") && !is_busy("screen", false, "zsh") && !is_busy("", false, "zsh")
 }
 
 test "programs write the clipboard only by invitation and never read it" {

@@ -65,13 +65,28 @@ pub fn abi_tick(h: u64, now: f64) {
 @export("drum_next")
 pub fn abi_next(h: u64, now: f64) -> f64 { std.hot.with_box<App, f64>(h) { a => a.next(now) } }
 
+/// Answers a `look`: the shell's process, its name, the name of the program in front, whether that is
+/// in the shell's own process group, and the shell's folder with what tells it from others.
+@export("drum_saw")
+pub fn abi_saw(h: u64, now: f64, pid: u32, shell: [u8], program: [u8], shells_group: bool, path: [u8], file: [u8]) {
+    let seen = Seen { pid, shell: utf8(shell), program: utf8(program), shells_group, path: utf8(path), file: utf8(file) }
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.saw(seen, now) }
+}
+
+/// Answers a `check`: whether the folder is still the same and can be entered, and whether the login
+/// shell is a program that can run.
+@export("drum_checked")
+pub fn abi_checked(h: u64, now: f64, folder: bool, shell: bool) {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.checked(folder, shell, now) } }
+}
+
 // Input.
 
 /// `action` is 0 for down, 1 for a repeat, 2 for up. Answers KEY_IGNORED, KEY_TAKEN or KEY_COMPOSE.
 @export("drum_key")
-pub fn abi_key(h: u64, now: f64, code: u32, mods: u32, action: u32, text: [u8], shifted: [u8], base: [u8]) -> u32 {
+pub fn abi_key(h: u64, now: f64, code: u32, mods: u32, action: u32, text: [u8], shifted: [u8], base: [u8], plain: [u8]) -> u32 {
     let k = KeyPress {
-        code, mods, text: utf8(text), shifted: utf8(shifted), base: utf8(base)
+        code, mods, text: utf8(text), shifted: utf8(shifted), base: utf8(base), plain: utf8(plain)
         action: if action == 2 { .Release } else if action == 1 { .Repeat } else { .Press }
     }
     provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, u32>(h) { mut a => a.key(k, now) } }
@@ -100,12 +115,12 @@ pub fn abi_paste(h: u64, text: [u8]) {
     provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.paste(utf8(text)) } }
 }
 
-/// Paths separated by NUL.
+/// Paths separated by NUL. False when they are refused.
 @export("drum_drop")
-pub fn abi_drop(h: u64, paths: [u8]) {
+pub fn abi_drop(h: u64, paths: [u8]) -> bool {
     let all: Vec<str> = []
     for p in utf8(paths).split("\u{0}") { all.push(p.clone()) }
-    provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.drop(all) } }
+    provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, bool>(h) { mut a => a.drop(all) } }
 }
 
 /// `motion`: 0 down, 1 up, 2 drag, 3 move. `button`: 0 left, 1 middle, 2 right, then the rest.
@@ -144,6 +159,10 @@ pub fn abi_set(h: u64, now: f64, what: [u8], on: bool) {
                 "reduce_motion" => a.reduce_motion(on),
                 "power" => a.power(on, now),
                 "find" => a.open_find(on),
+                "still_caret" => {
+                    a.pane.still_caret = on
+                    a.pane.touch()
+                },
                 "preview" => if !on { a.end_preview() },
                 _ => {},
             }
@@ -272,17 +291,18 @@ pub fn abi_caret(h: u64, now: f64, mut out: [f32]) {
 // Text, menus and settings.
 
 /// Makes a text ready for `drum_take` and returns its length. `what` is `effects`, `selection`,
-/// `find`, `query`, `export`, `access`, `title` or `form:` and a tab.
+/// `find`, `find_seed`, `export`, `export_name`, `access`, `title` or `form:` and a tab.
 @export("drum_text")
 pub fn abi_text(h: u64, what: [u8]) -> u64 {
     std.hot.with_box_mut<App, u64>(h) { mut a =>
         let name = utf8(what)
         let text = match name {
             "effects" => a.take_effects(),
-            "selection" => a.pane.term.selected_text(),
+            "selection" => a.pane.picked_text(),
             "find" => a.pane.find.status(),
-            "query" => a.pane.find.query.clone(),
+            "find_seed" => a.find_seed(),
             "export" => a.export_profile(),
+            "export_name" => a.export_name(),
             "access" => {
                 a.refresh_access()
                 a.access.text.clone()
@@ -316,7 +336,8 @@ pub fn abi_can(h: u64, name: [u8]) -> bool { std.hot.with_box<App, bool>(h) { a 
 @export("drum_is")
 pub fn abi_is(h: u64, name: [u8]) -> bool {
     std.hot.with_box<App, bool>(h) { a =>
-        match utf8(name) { "option_as_meta" => a.meta, "find" => a.pane.find.open, "running" => a.shell.running, "link" => a.pane.hover.is_some(), _ => false }
+        match utf8(name) { "option_as_meta" => a.meta, "find" => a.pane.find.open, "find_low" => a.find_is_low(), "running" => a.shell.running, "busy" => a.busy, "quitting" => !(a.quit is .No)
+            "program_mouse" => a.pane.term.modes().mouse_tracking != .None, "link" => a.pane.hover.is_some(), _ => false }
     }
 }
 

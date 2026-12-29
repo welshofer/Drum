@@ -93,10 +93,26 @@ test "sound settings round trip and clamp" {
     s.options[Sound.KeyClick.index()].volume = 0.47
     s.mains = 50
     s.flyback = 15_625
-    assert Sounds.restore(s.save()) == .Some(s)
-    let loud = Sounds.restore("{\"hum\":{\"enabled\":true,\"volume\":5}}") ?? Sounds.new()
+    assert Sounds.restore(s.save()) == s
+    let loud = Sounds.restore("{\"hum\":{\"enabled\":true,\"volume\":5}}")
     assert loud.option(.Hum).volume == 1.0 && !loud.option(.Bell).enabled
-    assert Sounds.restore("{\"mains\":55}") == .None
+}
+
+test "one bad field leaves the other sounds alone" {
+    let s = Sounds.restore("{\"hum\":{\"enabled\":\"yes\",\"volume\":0.7},\"bell\":{\"enabled\":true,\"volume\":\"loud\"},\"boot\":3,\"mains\":55,\"flybackPitch\":15625,\"new\":1}")
+    assert s.option(.Hum) == SoundOption { enabled: false, volume: 0.7 } && s.option(.Bell) == SoundOption { enabled: true, volume: 0.3 }
+    assert s.option(.Boot) == SoundOption {} && s.mains == 60 && s.flyback == 15_625
+    assert Sounds.restore("nope") == Sounds.new() && Sounds.restore("") == Sounds.new()
+}
+
+test "a sound at volume zero has no preview" {
+    let a = Audio.new(Sounds.new())
+    let out: Vec<Cue> = []
+    a.set_active(true, mut out)
+    a.settings.options[Sound.Bell.index()].volume = 0.0
+    out.clear()
+    a.preview(.Bell, 0.0, mut out)
+    assert out.is_empty() && a.previewing.is_none()
 }
 
 test "waveforms are quiet and start and end at silence" {

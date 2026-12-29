@@ -180,12 +180,17 @@ static uint32_t Mods(NSEventModifierFlags f) {
     NSData *text = [event.characters dataUsingEncoding:NSUTF8StringEncoding];
     NSData *shifted = [[event charactersByApplyingModifiers:event.modifierFlags & NSEventModifierFlagShift] dataUsingEncoding:NSUTF8StringEncoding];
     NSData *base = [[event charactersByApplyingModifiers:0] dataUsingEncoding:NSUTF8StringEncoding];
+    // Many layouts have [ and ] on Option, and macOS has no control character for them there.
+    const NSEventModifierFlags both = NSEventModifierFlagControl | NSEventModifierFlagOption;
+    NSData *plain = (event.modifierFlags & both) == both
+        ? [[event charactersByApplyingModifiers:event.modifierFlags & ~NSEventModifierFlagControl] dataUsingEncoding:NSUTF8StringEncoding] : nil;
     return drum_key(_core.app, DRMNow(), event.keyCode, Mods(event.modifierFlags), action, text.bytes, text.length,
-                    shifted.bytes, shifted.length, base.bytes, base.length);
+                    shifted.bytes, shifted.length, base.bytes, base.length,
+                    plain.bytes, plain.length);
 }
 
 - (void)keyDown:(NSEvent *)event {
-    [NSCursor setHiddenUntilMouseMoves:YES];
+    if (!(event.modifierFlags & NSEventModifierFlagCommand)) [NSCursor setHiddenUntilMouseMoves:YES];
     uint32_t route = [self send:event action:event.isARepeat ? 1 : 0];
     if (route == KeyCompose) [self interpretKeyEvents:@[event]];
     [_core settle];
@@ -271,6 +276,10 @@ static uint32_t Mods(NSEventModifierFlags f) {
 - (void)rightMouseDown:(NSEvent *)event {
     if ([self point:event motion:Down button:2]) [NSMenu popUpContextMenu:self.contextMenu withEvent:event forView:self];
 }
+/// AppKit asks this for a click with Control. A program that reads the mouse gets that click.
+- (nullable NSMenu *)menuForEvent:(NSEvent *)event {
+    return event.type == NSEventTypeLeftMouseDown && [_core is:@"program_mouse"] ? nil : self.contextMenu;
+}
 - (void)rightMouseUp:(NSEvent *)event { [self point:event motion:Up button:2]; }
 - (void)rightMouseDragged:(NSEvent *)event { [self point:event motion:Drag button:2]; }
 /// AppKit counts the middle button as 2 and right as 1.
@@ -295,19 +304,21 @@ static uint32_t Mods(NSEventModifierFlags f) {
     NSMenu *menu = [NSMenu new];
     [menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@""];
     [menu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@""];
+    [menu addItem:NSMenuItem.separatorItem];
     [menu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@""];
     return menu;
 }
 
 // Dropping files types their paths.
 
-- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { return NSDragOperationCopy; }
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender { return sender.draggingSourceOperationMask & NSDragOperationCopy; }
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender { return [self draggingEntered:sender]; }
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     NSPasteboard *board = sender.draggingPasteboard;
     NSArray<NSURL *> *files = [board readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
     if (files.count) {
-        [_core drop:files];
+        if (![_core drop:files]) return NO;
     } else {
         NSString *text = [board stringForType:NSPasteboardTypeString];
         if (!text) return NO;
@@ -327,8 +338,12 @@ static uint32_t Mods(NSEventModifierFlags f) {
 }
 
 - (void)paste:(nullable id)sender {
-    NSString *text = [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString];
-    if (text) [_core paste:text];
+    if (_marked.length) {
+        [self.inputContext discardMarkedText];
+        [self unmarkText];
+    }
+    // Without text there may be a picture, which programs fetch themselves once they hear of a paste.
+    [_core paste:[NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] ?: @""];
 }
 
 - (void)selectAll:(nullable id)sender {
@@ -338,8 +353,22 @@ static uint32_t Mods(NSEventModifierFlags f) {
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     if (item.action == @selector(copy:)) return [_core can:@"copy"];
-    if (item.action == @selector(paste:)) return [NSPasteboard.generalPasteboard availableTypeFromArray:@[NSPasteboardTypeString]] != nil;
+    if (item.action == @selector(paste:)) return NSPasteboard.generalPasteboard.pasteboardItems.count > 0;
     return YES;
+}
+
+// Services of other apps can use the selected text. None of them gets to type here.
+
+- (nullable id)validRequestorForSendType:(nullable NSPasteboardType)send returnType:(nullable NSPasteboardType)back {
+    if ([send isEqual:NSPasteboardTypeString] && !back.length) return [_core can:@"copy"] ? self : nil;
+    return [super validRequestorForSendType:send returnType:back];
+}
+
+- (BOOL)writeSelectionToPasteboard:(NSPasteboard *)board types:(NSArray<NSPasteboardType> *)types {
+    NSString *text = [types containsObject:NSPasteboardTypeString] ? [_core text:@"selection"] : @"";
+    if (!text.length) return NO;
+    [board clearContents];
+    return [board setString:text forType:NSPasteboardTypeString];
 }
 
 // VoiceOver sees one read-only text area holding the whole session. The picture is decoration.

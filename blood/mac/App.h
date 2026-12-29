@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (readonly) DRMCore *core;
 @property (readonly) DRMTerminalView *terminal;
 @property (readonly) NSWindow *window;
+/// Whether a running program may end. The checks replace it.
+@property (copy) BOOL (^question)(void);
 @end
 
 NS_ASSUME_NONNULL_END

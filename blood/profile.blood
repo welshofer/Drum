@@ -4,6 +4,7 @@
 namespace drum
 
 pub const MAX_PROFILES: u64 = 64
+pub const MAX_NAME: u64 = 64
 pub const MAX_PROFILE_BYTES: u64 = 65_536
 
 @derive(Eq, Show)
@@ -65,7 +66,7 @@ pub fn valid_name(name: str) -> str fails { ProfileError } {
     for c in name.chars() { if is_control(c) { fail ProfileError.InvalidName } }
     let trimmed = name.trim()
     for _ in trimmed.chars() { count += 1 }
-    if count == 0 || count > 64 { fail ProfileError.InvalidName }
+    if count == 0 || count > MAX_NAME { fail ProfileError.InvalidName }
     trimmed
 }
 
@@ -176,6 +177,43 @@ pub fn load_profiles(bytes: [u8]) -> Vec<Profile> {
         if out.find_index({ q => q.id == p.id }).is_none() { out.push(move p) }
     }
     out
+}
+
+/// Whether all of a saved list was read.
+pub fn all_readable(bytes: [u8], read: u64) -> bool {
+    let v = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => return false }
+    v.is_array() && v.len() == read
+}
+
+/// "Tube", "Tube 2" and so on: the list shows nothing but the name. Letter case doesn't tell two
+/// names apart.
+pub fn distinct_name(name: str, taken: [str]) -> str {
+    let out = name.clone()
+    let number: u64 = 1
+    while taken.any({ t => t.lower() == out.lower() }) {
+        number += 1
+        let room = MAX_NAME - "$number".len() - 1
+        let short = std.bytes.Bytes.new()
+        let n: u64 = 0
+        for c in name.chars() {
+            if n < room { let _ = short.push_scalar(c) }
+            n += 1
+        }
+        out = "${short.into_str_lossy().trim()} $number"
+    }
+    out
+}
+
+/// Suggested for an exported file: the name without what a file name cannot hold, a dot that would
+/// hide it, or more than fits next to ".json".
+pub fn file_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in name.chars() {
+        if out.len() == 0 && c == 0x2e { continue }
+        if out.len() + 4 > 250 { break }
+        let _ = out.push_scalar(if c == 0x2f || c == 0x3a { 0x2d } else { c })
+    }
+    if out.len() == 0 { "Drum Appearance" } else { out.into_str_lossy() }
 }
 
 priv fn saved_profile(item: std.json.Value) -> Profile fails { ProfileError } {

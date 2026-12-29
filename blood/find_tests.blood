@@ -10,7 +10,7 @@ test "plain text is found in scrollback, over wraps, in any case" {
     let t = vt.Terminal.new(3, 10)
     t.feed_str("Alpha one\r\ntwo\r\nthree\r\nfour alpha five\r\n")
     let f = found(t, "alpha", FindOptions {})
-    assert f.matches.len() == 2 && f.status() == "2 of 2"
+    assert f.matches.len() == 2 && f.status() == "2 matches"
     assert f.matches[1] == [Span { row: 3, from: 5, to: 10 }]
     assert found(t, "alpha", FindOptions { case_sensitive: true }).matches.len() == 1
     assert found(t, "pha five", FindOptions {}).matches[0].len() == 2
@@ -28,15 +28,36 @@ test "patterns, whole words and special characters" {
     assert found(t, "(oops", FindOptions { pattern: true }).status() == "Not a valid pattern"
 }
 
-test "next and previous wrap round and start near the view" {
+test "older and newer go on from the selection and wrap round" {
     let t = vt.Terminal.new(4, 20)
     t.feed_str("x\r\nx\r\nx")
     let f = found(t, "x", FindOptions {})
-    f.nearest(1)
-    assert f.current == .Some(1)
-    f.step(1)
-    f.step(1)
-    assert f.current == .Some(0)
-    f.step(-1)
+    f.go(.Here, .None)
     assert f.current == .Some(2)
+    let at = Spot { row: 1, col: 0 }
+    f.go(.Here, .Some((at, at)))
+    assert f.current == .Some(1) && f.status() == "2 of 3"
+    f.go(.Older, .Some((at, at)))
+    assert f.current == .Some(0)
+    f.go(.Older, .Some(f.ends(0)))
+    assert f.current == .Some(2)
+    f.go(.Newer, .Some(f.ends(2)))
+    assert f.current == .Some(0)
+    f.recall(.Some((at, at)))
+    assert f.current == .Some(1)
+    f.recall(.None)
+    assert f.current == .None && f.status() == "3 matches"
+}
+
+test "part of a joined character is no match" {
+    let t = vt.Terminal.new(4, 30)
+    t.feed_str("cafe\u{301} cafe 👩‍👧 👧")
+    assert found(t, "cafe", FindOptions {}).matches == [[Span { row: 0, from: 5, to: 9 }]]
+    assert found(t, "👧", FindOptions {}).matches.len() == 1
+}
+
+test "lines a program has put side by side by accident are not searched as one" {
+    let t = vt.Terminal.new(4, 10)
+    t.feed_str("abcdefghijklm\u{1B}[1;1Hab\u{1B}[K")
+    assert found(t, "abkl", FindOptions {}).matches.is_empty()
 }

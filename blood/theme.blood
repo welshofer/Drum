@@ -54,5 +54,9 @@ pub fn apply_theme(mut p: vt.Palette, crt: Crt) {
     p.base_cursor = rgb_of(crt.phosphor, 1.0)
 }
 
-/// Selected text is black on a dimmed phosphor.
+/// Selected text sits on a dimmed phosphor.
 pub fn Crt.selection_background(c: Crt) -> Rgba { c.phosphor.rgba(0.45) }
+
+/// The tube's gain and bloom lift that background well clear of black text. Drawn directly, only
+/// white is readable on every phosphor.
+pub fn Crt.selection_text(c: Crt) -> Rgba { if c.enabled { BLACK } else { Rgba { r: 1.0, g: 1.0, b: 1.0 } } }

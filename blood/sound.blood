@@ -79,29 +79,20 @@ pub fn Sounds.variant(s: Sounds, which: Sound) -> str {
 
 priv fn volume_of(x: f64) -> f64 { if std.f64.is_finite(x) { std.f64.clamp(x, 0.0, 1.0) } else { 0.0 } }
 
-/// All or nothing, as the Swift app reads it: a record with a field of the wrong shape is
-/// refused whole, a missing field keeps its default.
-pub fn Sounds.restore(bytes: [u8]) -> Option<Sounds> {
-    let .Some(v) = object(bytes) else { return .None }
+/// Each field stands alone: a missing, damaged or unknown one keeps its default and never resets
+/// the other sounds.
+pub fn Sounds.restore(bytes: [u8]) -> Sounds {
     let out = Sounds.new()
+    let .Some(v) = object(bytes) else { return out }
     for s in SOUNDS {
         let .Some(o) = v.get_view(s.id()) else { continue }
-        let .Some(enabled) = flag(o, "enabled") else { return .None }
-        let .Some(raw) = o.get_view("volume") else { return .None }
-        let .Some(volume) = raw.as_f64() else { return .None }
-        out.options[s.index()] = SoundOption { enabled, volume: volume_of(volume) }
+        let old = out.option(s)
+        let volume = match o.get_view("volume") { .Some(raw) => raw.as_f64() ?? old.volume, .None => old.volume }
+        out.options[s.index()] = SoundOption { enabled: flag(o, "enabled") ?? old.enabled, volume: volume_of(volume) }
     }
-    if v.get_view("mains") is .Some(m) {
-        match m.as_u64() { .Some(50) => { out.mains = 50 }, .Some(60) => { out.mains = 60 }, _ => return .None }
-    }
-    if v.get_view("flybackPitch") is .Some(p) {
-        match p.as_u64() {
-            .Some(15_625) => { out.flyback = 15_625 },
-            .Some(15_734) => { out.flyback = 15_734 },
-            _ => return .None,
-        }
-    }
-    .Some(out)
+    if v.get_view("mains") is .Some(m) && m.as_u64() is .Some(hz) && (hz == 50 || hz == 60) { out.mains = hz }
+    if v.get_view("flybackPitch") is .Some(p) && p.as_u64() is .Some(hz) && (hz == 15_625 || hz == 15_734) { out.flyback = hz }
+    out
 }
 
 pub fn Sounds.save(s: Sounds) -> str {
@@ -255,9 +246,9 @@ priv fn Audio.reconcile(mut a: Audio, mut out: Vec<Cue>) {
     }
 }
 
-/// A preview neither switches a sound on nor leaves a loop running.
+/// A preview neither switches a sound on nor leaves a loop running. At volume zero there is none.
 pub fn Audio.preview(mut a: Audio, which: Sound, now: f64, mut out: Vec<Cue>) {
-    if !a.active { return }
+    if !a.active || a.settings.gain(which) == 0.0 { return }
     a.stop_preview(mut out)
     a.error = ""
     a.previewing = .Some(which)

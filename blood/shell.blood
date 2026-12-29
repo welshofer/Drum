@@ -74,14 +74,15 @@ pub fn describe(status: pty.ExitStatus) -> str {
     }
 }
 
-/// The inherited environment stays; these are the terminal's own words on top.
-pub fn shell_env(shell: str, version: str, has_lang: bool) -> Vec<(str, str)> {
-    let env: Vec<(str, str)> = [
-        ("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("SHELL", shell.clone()),
-        ("TERM_PROGRAM", "Drum"), ("TERM_PROGRAM_VERSION", version.clone()),
+/// The inherited environment stays; these are the terminal's own words on top. An unknown version is
+/// left out: the one inherited would be that of the terminal Drum was started from.
+pub fn shell_env(shell: str, version: str, lang: str) -> pty.EnvPolicy {
+    let set: Vec<(str, str)> = [
+        ("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("SHELL", shell.clone()), ("TERM_PROGRAM", "Drum"),
     ]
-    if !has_lang { env.push(("LANG", "en_US.UTF-8")) }
-    env
+    if !version.is_empty() { set.push(("TERM_PROGRAM_VERSION", version.clone())) }
+    if !lang.is_empty() { set.push(("LANG", lang.clone())) }
+    .Overlay { set, unset: ["TERM_PROGRAM_VERSION"] }
 }
 
 /// Login shells are told so twice, by name (`-zsh`) and by `-l`. bash's `exec -a` sets the name;

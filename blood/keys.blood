@@ -16,6 +16,8 @@ pub struct KeyPress {
     pub text: str = ""
     pub shifted: str = ""
     pub base: str = ""
+    /// With Control and Option both held, what it types without Control.
+    pub plain: str = ""
     pub action: vt.KeyAction = .Press
 }
 
@@ -96,14 +98,9 @@ pub fn KeyPress.route(k: KeyPress, at: KeyContext) -> KeyRoute {
     let named = named_key(k.code)
     if k.action is .Release { return k.released(named, at) }
     if command {
-        // The Mac's own line-editing habits, translated for a shell.
-        return match k.code {
-            123 => .Bytes("\u{1B}b"),
-            124 => .Bytes("\u{1B}f"),
-            51 => .Bytes("\u{15}"),
-            _ => .Ignore,
-        }
+        return if option || k.has(MOD_CTRL) || k.has(MOD_SHIFT) { .Ignore } else { k.line_key(at) }
     }
+    if named.is_none() && k.control(at) is .Some(c) { return .Bytes(c) }
     if named is .Some(key) {
         let shaped = k.key_mods(true)
         if (key is .PageUp || key is .PageDown) && at.modes.screen is .Primary && !at.modes.app_cursor
@@ -121,6 +118,32 @@ pub fn KeyPress.route(k: KeyPress, at: KeyContext) -> KeyRoute {
         return .Ignore
     }
     .Compose
+}
+
+/// Everywhere on the Mac, ⌘← and ⌘→ go to the ends of the line and ⌘⌫ deletes what is before the
+/// cursor. Shells do that for ⌃A, ⌃E and ⌃U. ⌃A is often tmux's prefix, and counts up in Vim, so
+/// full-screen programs get Home and End instead. Kitty's protocol reports the key itself.
+priv fn KeyPress.line_key(k: KeyPress, at: KeyContext) -> KeyRoute {
+    let key: vt.Key = match k.code { 123 => .Left, 124 => .Right, 51 => .Backspace, _ => return .Ignore }
+    if !at.kitty.is_empty() { return .Encode(vt.KeyEvent { key, mods: k.key_mods(true), action: k.action }) }
+    if key is .Backspace { return .Bytes("\u{15}") }
+    if at.modes.screen is .Primary { return .Bytes(if key is .Left { "\u{01}" } else { "\u{05}" }) }
+    .Encode(vt.KeyEvent { key: if key is .Left { .Home } else { .End }, mods: vt.KeyMods {}, action: k.action })
+}
+
+priv fn ascii(s: str) -> Option<u8> { if s.len() == 1 && s.byte(0) < 0x80 { .Some(s.byte(0)) } else { .None } }
+
+/// macOS has a control character for most keys whatever the layout, so ⌃C works in Russian and
+/// Greek too. Programs that asked to know the key itself get that instead.
+priv fn KeyPress.control(k: KeyPress, at: KeyContext) -> Option<str> {
+    let option = k.has(MOD_OPTION)
+    if !k.has(MOD_CTRL) || (option && at.meta) || !at.kitty.is_empty() || !(at.modes.modify_other_keys is .Off) { return .None }
+    let key = ascii(if option { k.plain } else { k.shifted })
+    // Many layouts have [ and ] on Option, and macOS has nothing for ⌃] there.
+    if option && key is .Some(c) && c >= 0x5b && c <= 0x5f { return .Some(scalar_text((c & 0x1f).to_u32())) }
+    if ascii(k.text) is .Some(c) && c < 0x20 { return .Some(scalar_text(c.to_u32())) }
+    // Undo in Emacs and in shells.
+    if key == .Some('-') || key == .Some('/') { .Some("\u{1F}") } else { .None }
 }
 
 /// Key-up only matters to programs that asked for it through the kitty protocol.

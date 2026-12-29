@@ -1,4 +1,5 @@
 #import "Core.h"
+#import "System.h"
 #import <QuartzCore/QuartzCore.h>
 #import <pwd.h>
 #import <unistd.h>
@@ -11,14 +12,14 @@ static NSData *UTF8(NSString *text) { return [text dataUsingEncoding:NSUTF8Strin
 #define BYTES(data) (const uint8_t *)(data).bytes, (data).length
 
 static NSArray<NSString *> *SavedKeys(void) {
-    return @[@"crt.v3", @"crt.v2", @"crt", @"preset", @"font", @"fontSize", @"sound.v1", @"profiles.v1"];
+    return @[@"crt.v3", @"crt.v2", @"crt", @"preset", @"font", @"fontSize", @"sound.v1", @"profiles.v1", @"optionAsMeta", @"scrollback"];
 }
 
-static NSString *const ClipboardKey = @"drum.terminal.allowClipboardWrites";
+static NSString *const ClipboardKey = @"drum.terminal.allowClipboardWrites", *const DockBellKey = @"drum.terminal.bellInDock";
 
 @implementation DRMCore {
     NSUserDefaults *_defaults;
-    BOOL _settling;
+    BOOL _settling, _looking;
 }
 
 - (nullable instancetype)initWithDefaults:(NSUserDefaults *)defaults {
@@ -40,23 +41,32 @@ static NSString *const ClipboardKey = @"drum.terminal.allowClipboardWrites";
         NSData *data = [swift dataForKey:full];
         if (data) [_defaults setObject:data forKey:full];
     }
-    if ([swift boolForKey:ClipboardKey]) [_defaults setBool:YES forKey:ClipboardKey];
+    for (NSString *key in @[ClipboardKey, DockBellKey]) {
+        id flag = [swift objectForKey:key];
+        if (flag) [_defaults setObject:flag forKey:key];
+    }
 }
 
 - (NSDictionary *)opening {
     NSMutableDictionary *saved = [NSMutableDictionary new];
     for (NSString *key in SavedKeys()) {
-        NSData *data = [_defaults dataForKey:[@"drum." stringByAppendingString:key]];
-        if (data) saved[key] = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        NSString *full = [@"drum." stringByAppendingString:key];
+        NSData *data = [_defaults dataForKey:full];
+        if (!data) continue;
+        saved[key] = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        // Not even text: kept aside, because the next save writes over it.
+        if (!saved[key]) [_defaults setObject:data forKey:[full stringByAppendingString:@".recovery"]];
     }
     // The login shell comes from the password database; $SHELL can be stale.
     NSDictionary<NSString *, NSString *> *env = NSProcessInfo.processInfo.environment;
     struct passwd *user = getpwuid(getuid());
     NSString *shell = user && user->pw_shell && *user->pw_shell ? @(user->pw_shell) : (env[@"SHELL"] ?: @"/bin/zsh");
-    char host[256] = "";
-    gethostname(host, sizeof host - 1);
+    // An app opened from the Finder gets no LANG.
+    NSString *lang = env[@"LANG"] ? @"" : DRMLanguageSetting(NSLocale.preferredLanguages.firstObject ?: @"", NSLocale.currentLocale.regionCode);
+    id dock = [_defaults objectForKey:DockBellKey];
     return @{
-        @"home": NSHomeDirectory(), @"hostname": @(host) ?: @"", @"shell": shell, @"lang": @(env[@"LANG"] != nil),
+        @"home": NSHomeDirectory(), @"hosts": DRMHostNames(), @"shell": shell, @"shell_runs": @(DRMCanRun(shell)), @"lang": lang,
+        @"version": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"", @"dock_bell": @(dock ? [dock boolValue] : YES),
         @"bash": @(access("/bin/bash", X_OK) == 0), @"clipboard": @([_defaults boolForKey:ClipboardKey]), @"saved": saved,
     };
 }
@@ -64,6 +74,40 @@ static NSString *const ClipboardKey = @"drum.terminal.allowClipboardWrites";
 - (void)close {
     if (_app) drum_close(_app);
     _app = 0;
+}
+
+- (void)lookAtShellAndFolder:(BOOL)folder {
+    pid_t shell = _app ? (pid_t)drum_pid(_app) : 0;
+    if (shell <= 0) return;
+    pid_t group = DRMGroupInFront(drum_fd(_app));
+    void (^tell)(NSString *, NSString *) = ^(NSString *path, NSString *file) {
+        if (!self->_app) return;
+        NSData *name = UTF8(DRMProcessName(shell)), *program = UTF8(DRMProcessName(group)), *where = UTF8(path), *which = UTF8(file);
+        drum_saw(self->_app, DRMNow(), (uint32_t)shell, BYTES(name), BYTES(program), group == shell, BYTES(where), BYTES(which));
+        [self settle];
+    };
+    // Only one question at a time: a volume that stopped answering would hold them all.
+    if (!folder || _looking) return tell(@"", @"");
+    _looking = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *path = nil, *file = nil;
+        DRMFolderOf(shell, &path, &file);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_looking = NO;
+            tell(path ?: @"", file ?: @"");
+        });
+    });
+}
+
+- (void)check:(NSDictionary<NSString *, NSString *> *)what {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL folder = DRMFolderIsUsable(what[@"path"], what[@"file"]), shell = DRMCanRun(what[@"shell"]);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!self->_app) return;
+            drum_checked(self->_app, DRMNow(), folder, shell);
+            [self settle];
+        });
+    });
 }
 
 - (void)settle {
@@ -146,10 +190,13 @@ static NSString *const ClipboardKey = @"drum.terminal.allowClipboardWrites";
     [self settle];
 }
 
-- (void)drop:(NSArray<NSURL *> *)files {
-    NSData *data = UTF8([[files valueForKey:@"path"] componentsJoinedByString:@"\0"]);
-    drum_drop(_app, BYTES(data));
+- (BOOL)drop:(NSArray<NSURL *> *)files {
+    NSMutableArray<NSString *> *paths = [NSMutableArray new];
+    for (NSURL *file in files) [paths addObject:file.path ?: @""];
+    NSData *data = UTF8([paths componentsJoinedByString:@"\0"]);
+    BOOL taken = drum_drop(_app, BYTES(data));
     [self settle];
+    return taken;
 }
 
 - (void)search:(NSString *)query options:(uint32_t)options {

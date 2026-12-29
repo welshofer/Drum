@@ -64,16 +64,31 @@ priv fn Form.choice(mut f: Form, id: str, title: str, value: str, options: [(str
     f.w.end_object()
 }
 
-priv fn Form.buttons(mut f: Form, all: [(str, str, bool)]) {
+/// Asked before a button that can't be undone does anything.
+priv struct Question { priv title: str, priv detail: str, priv yes: str, priv value: str }
+
+priv struct Button { priv id: str, priv title: str, priv enabled: bool = true, priv help: str = "", priv ask: Option<Question> = .None }
+
+priv fn Form.buttons(mut f: Form, all: [Button]) {
     f.w.begin_object()
     f.w.field_str("kind", "buttons")
     f.w.key("buttons")
     f.w.begin_array()
-    for (id, title, enabled) in all {
+    for b in all {
         f.w.begin_object()
-        f.w.field_str("id", id)
-        f.w.field_str("title", title)
-        f.w.field_bool("enabled", enabled)
+        f.w.field_str("id", b.id)
+        f.w.field_str("title", b.title)
+        f.w.field_bool("enabled", b.enabled)
+        if !b.help.is_empty() { f.w.field_str("help", b.help) }
+        if b.ask is .Some(q) {
+            f.w.key("ask")
+            f.w.begin_object()
+            f.w.field_str("title", q.title)
+            f.w.field_str("detail", q.detail)
+            f.w.field_str("yes", q.yes)
+            f.w.field_str("value", q.value)
+            f.w.end_object()
+        }
         f.w.end_object()
     }
     f.w.end_array()
@@ -106,6 +121,15 @@ pub fn App.form(a: App, tab: str) -> str {
         "profiles" => a.profiles_form(mut f),
         "sound" => a.sound_form(mut f),
         _ => {
+            f.section("Keyboard", "Meta shortcuts work in shells and editors such as Emacs. Turn this off to type the characters your keyboard layout puts on Option, such as brackets or @. Option with the arrow keys or Delete works either way.")
+            f.toggle("option_as_meta", "Use Option as Meta key", a.meta, true, "")
+            f.done()
+            f.section("History", "More lines use more memory and make resizing the window slower. Choosing fewer removes the oldest lines.")
+            f.choice("scrollback", "Scrollback", "${a.pane.history}", [("", "500", "500 lines"), ("", "1000", "1,000 lines"), ("", "5000", "5,000 lines"), ("", "10000", "10,000 lines")])
+            f.done()
+            f.section("Bell", "When a program rings the bell while Drum is in the background, the Dock icon bounces once and keeps a badge until you return.")
+            f.toggle("dock_bell", "Show bells in the Dock", a.dock_bell, true, "")
+            f.done()
             f.section("Clipboard", "Includes remote programs running over SSH. Programs cannot read your clipboard. Copy and Paste remain available from the Edit menu.")
             f.toggle("clipboard", "Allow programs to write to the clipboard", a.clipboard_writes, true, "")
             f.done()
@@ -142,17 +166,27 @@ priv fn App.appearance_form(a: App, mut f: Form) {
     f.slider("brightness", "Brightness", c.brightness, BRIGHTNESS, "${places(c.brightness, 2)}×", on)
     f.slider("barrel_x", "Curvature X", c.barrel_x, BARREL, places(c.barrel_x, 3), on)
     f.slider("barrel_y", "Curvature Y", c.barrel_y, BARREL, places(c.barrel_y, 3), on)
-    f.slider("wobble", "Sync wobble", c.wobble, WOBBLE, places(c.wobble, 4), on)
+    f.slider("wobble", "Wobble amount", c.wobble, WOBBLE, places(c.wobble, 4), on && c.animated)
     f.slider("scanlines", "Scanlines", c.scanlines, SCANLINES, places(c.scanlines, 2), on)
     f.slider("grille", "Aperture grille", c.grille, GRILLE, places(c.grille, 2), on)
     f.slider("vignette", "Vignette", c.vignette, VIGNETTE, places(c.vignette, 2), on)
     f.slider("bezel", "Bezel radius", c.bezel, BEZEL, "${places(c.bezel, 0)} pt", on)
-    f.buttons([("reset_tube", "Reset tube to defaults", on)])
+    f.buttons([Button { id: "reset_tube", title: "Reset tube to defaults", enabled: on }, a.restore_button()])
     f.done()
     f.section("Font", "")
     f.choice("face", "Face", a.look.face.id(), faces)
-    f.slider("size", "Size", a.look.size, FONT_SIZE, "${places(a.look.size, 0)} pt", true)
+    f.slider("size", "Size", a.look.size, FONT_SIZE, "${points(a.look.size)} pt", true)
     f.done()
+}
+
+/// A size saved with a fraction shows as it is.
+priv fn points(size: f32) -> str { if size == std.f32.round(size) { places(size, 0) } else { "$size" } }
+
+priv fn App.restore_button(a: App) -> Button {
+    Button {
+        id: "restore_look", title: "Restore Unsaved Look", enabled: a.can_restore()
+        help: "Brings back the last look that a profile or a reset replaced, if it was not saved as a profile."
+    }
 }
 
 pub fn App.profile(a: App, id: str) -> Option<Profile> {
@@ -170,19 +204,34 @@ priv fn App.profiles_form(a: App, mut f: Form) {
     f.section("Appearance profiles", "Apply changes the font, colours, and tube effects. The shell keeps running. Changing font size reflows text and clears its selection.")
     f.choice("profile", "Profile", a.picked, options)
     if picked is .Some(p) {
-        let whole = p.look.size == std.f32.round(p.look.size)
-        f.note("${p.look.face.title()}, ${if whole { places(p.look.size, 0) } else { "${p.look.size}" }} pt")
+        f.note("${p.look.face.title()}, ${points(p.look.size)} pt")
     }
-    f.buttons([("apply_profile", "Apply Profile", picked.is_some()), ("remove_profile", "Remove", saved)])
+    let name = match picked { .Some(p) => p.name.clone(), .None => "" }
+    f.buttons([
+        Button { id: "apply_profile", title: "Apply Profile", enabled: picked.is_some() },
+        a.restore_button(),
+        Button {
+            id: "remove_profile", title: "Remove…", enabled: saved
+            ask: .Some(Question { title: "Remove “$name”?", detail: "You can’t undo this. To keep a copy, export the profile first.", yes: "Remove", value: a.picked.clone() })
+        },
+    ])
     f.done()
-    f.section("Save a profile", "Save the current Appearance settings, including your font size. Sound and shell settings stay separate.")
+    f.section("Save a profile", "Save the current Appearance settings, including your font size, as a new profile or into the saved profile selected above. Sound and shell settings stay separate.")
     f.row("text", "profile_name", "Name", true)
     f.w.field_str("value", a.profile_name)
     f.w.end_object()
-    f.buttons([("save_profile", "Save Current Appearance", !a.profile_name.trim().is_empty())])
+    f.buttons([
+        Button { id: "save_profile", title: "Save Current Appearance", enabled: !a.profile_name.trim().is_empty() },
+        Button {
+            id: "update_profile", title: "Update Selected Profile…", enabled: saved && picked is .Some(p) && p.look != a.look
+            ask: .Some(Question { title: "Replace the look saved in “$name”?", detail: "The profile will hold the current look. You can’t undo this.", yes: "Replace", value: a.picked.clone() })
+        },
+    ])
     f.done()
     f.section("Share profiles", "Import adds a saved profile. Choose Apply Profile to use it.")
-    f.buttons([("import_profile", "Import JSON…", true), ("export_profile", "Export Selected…", picked.is_some())])
+    f.buttons([
+        Button { id: "import_profile", title: "Import JSON…" }, Button { id: "export_profile", title: "Export Selected…", enabled: picked.is_some() },
+    ])
     f.done()
 }
 
@@ -195,6 +244,7 @@ priv fn App.sound_row(a: App, mut f: Form, s: Sound) {
     f.w.field_f64("value", o.volume)
     f.w.field_str("shown", "${places((o.volume * 100.0).to_f32(), 0)}%")
     f.w.field_bool("playing", playing)
+    f.w.field_bool("audible", a.audio.settings.gain(s) > 0.0)
     f.w.field_str("help", what)
     f.w.end_object()
 }
@@ -242,18 +292,37 @@ pub fn App.change(mut a: App, id: str, value: str, now: f64) {
         "colour" => a.tint(value),
         "crt" => a.look.crt.enabled = on,
         "animated" => a.look.crt.animated = on,
-        "reset_tube" => a.look.crt = a.look.crt.reset_tube(),
+        "reset_tube" => a.replace_look(Appearance { crt: a.look.crt.reset_tube(), ..a.look }),
+        "restore_look" => if a.unsaved is .Some(old) && a.can_restore() { a.replace_look(old) },
+        "option_as_meta" => a.set_meta(on),
+        "scrollback" => for n in HISTORIES {
+            if value == "$n" && n != a.pane.history {
+                a.pane.keep_lines(n)
+                a.save("scrollback", value)
+            }
+        },
+        "dock_bell" => {
+            a.dock_bell = on
+            a.effect("save_flag", [("key", "drum.terminal.bellInDock"), ("on", if on { "true" } else { "" })])
+        },
         "face" => if Face.parse(value) is .Some(x) {
             a.look.face = x
             a.look.size = x.default_size()
         },
         "profile" => a.picked = value.clone(),
         "profile_name" => a.profile_name = value.clone(),
-        "apply_profile" => if a.profile(a.picked) is .Some(p) { a.look = p.look },
+        "apply_profile" => if a.profile(a.picked) is .Some(p) { a.replace_look(p.look) },
+        // Both name the profile that the question was about.
         "remove_profile" => {
-            a.profiles.retain({ p => p.id != a.picked })
-            a.picked = "factory.amber"
+            a.profiles.retain({ p => p.id != value })
+            if a.picked == value { a.picked = "factory.amber" }
             a.save_profile_list()
+        },
+        "update_profile" => for i in 0..a.profiles.len() {
+            if a.profiles[i].id == value {
+                a.profiles[i].look = a.look
+                a.save_profile_list()
+            }
         },
         "clipboard" => {
             a.clipboard_writes = on
@@ -263,6 +332,20 @@ pub fn App.change(mut a: App, id: str, value: str, now: f64) {
     }
     if a.look != before { a.adopt() }
 }
+
+/// Puts another look in place of this one, and remembers this one if no profile holds it.
+priv fn App.replace_look(mut a: App, look: Appearance) {
+    if look == a.look { return }
+    if !a.is_kept(a.look) { a.unsaved = .Some(a.look) }
+    a.look = look
+}
+
+priv fn App.is_kept(a: App, look: Appearance) -> bool {
+    factory_profiles().any({ p => p.look == look }) || a.profiles.any({ p => p.look == look })
+}
+
+/// Not once it has been saved: then it is in the list.
+pub fn App.can_restore(a: App) -> bool { match a.unsaved { .Some(old) => old != a.look && !a.is_kept(old), .None => false } }
 
 /// The look changed: draw it, save it, and tell the host if the font did.
 pub fn App.adopt(mut a: App) {
@@ -298,7 +381,8 @@ priv fn App.set_number(mut a: App, id: str, x: f32) {
         "grille" => a.look.crt.grille = v,
         "vignette" => a.look.crt.vignette = v,
         "bezel" => a.look.crt.bezel = v,
-        _ => a.look.size = v,
+        // Bitmap faces need whole points, and each new size resizes the shell.
+        _ => a.look.size = std.f32.round(v),
     }
 }
 
@@ -331,6 +415,10 @@ priv fn App.change_sound(mut a: App, id: str, value: str, now: f64) {
 
 priv fn App.add_profile(mut a: App, move p: Profile) fails { ProfileError } {
     if a.profiles.len() >= MAX_PROFILES { fail ProfileError.TooMany }
+    let taken: Vec<str> = []
+    for q in factory_profiles() { taken.push(q.name.clone()) }
+    for q in a.profiles { taken.push(q.name.clone()) }
+    p.name = distinct_name(p.name, taken)
     a.picked = p.id.clone()
     a.profiles.push(move p)
     a.save_profile_list()
@@ -359,6 +447,8 @@ pub fn App.export_profile(a: App) -> str {
     match a.profile(a.picked) { .Some(p) => p.export(), .None => "" }
 }
 
+pub fn App.export_name(a: App) -> str { file_name(match a.profile(a.picked) { .Some(p) => p.name.clone(), .None => "" }) }
+
 // Menus.
 
 pub fn App.command(mut a: App, name: str, now: f64) needs { std.sys.Fs, pty.PtySys, std.os.Libc } {
@@ -371,19 +461,34 @@ pub fn App.command(mut a: App, name: str, now: f64) needs { std.sys.Fs, pty.PtyS
             a.adopt()
         },
         "power_cycle" => a.cycle(now),
-        "retry_shell" => if a.shell.retry() { a.start() },
+        "retry_shell" => if a.shell.retry() { a.start(now) },
         "select_all" => a.pane.select_all(),
-        "find_next" => a.step_find(1, now),
-        "find_previous" => a.step_find(-1, now),
-        "option_as_meta" => a.meta = !a.meta,
-        "clear" => {
-            // Keep the line being typed: shells redraw it on ⌃L.
-            a.pane.say("\u{1B}[3J")
-            a.pane.send([0x0c])
-            a.flush()
+        "find_next" => a.look_for(.Newer, now),
+        "find_previous" => a.look_for(.Older, now),
+        "find_count" => a.count_matches(now),
+        "option_as_meta" => a.set_meta(!a.meta),
+        "clear" => a.pane.clear_to_start(),
+        "reset_terminal" => {
+            a.pane.reset()
+            a.heed()
         },
+        "scroll_top" => a.pane.scroll(a.pane.term.scrollback_len().to_i64(), now),
+        "scroll_bottom" => a.pane.scroll(0 - a.pane.term.viewport_offset().to_i64(), now),
+        "page_up" => a.page(.PageUp, now),
+        "page_down" => a.page(.PageDown, now),
         _ => {},
     }
+}
+
+/// A page of the history, or the program's own page key where a full-screen program has none.
+priv fn App.page(mut a: App, key: vt.Key, now: f64) needs { pty.PtySys, std.os.Libc } {
+    if a.pane.term.is_alt_screen() {
+        a.pane.outbox.push_bytes(a.pane.term.encode_key(vt.KeyEvent { key }, .Both).view_of())
+        a.flush()
+        return
+    }
+    let rows = a.pane.term.rows().to_i64()
+    a.pane.scroll(if key is .PageUp { rows } else { 0 - rows }, now)
 }
 
 priv fn App.zoom(mut a: App, by: f32) {
@@ -396,8 +501,9 @@ pub fn App.can(a: App, name: str) -> bool {
         "zoom_in" => a.look.size < FONT_SIZE.hi,
         "zoom_out" => a.look.size > FONT_SIZE.lo,
         "retry_shell" => a.shell.can_retry(),
-        "copy" | "find_selection" => a.pane.term.selection().is_some(),
-        "find_next" | "find_previous" => a.pane.find.open && !a.pane.find.matches.is_empty(),
+        "copy" => a.pane.has_picked_text(),
+        "find_next" | "find_previous" => !a.pane.find.query.is_empty(),
+        "reset_terminal" => a.shell.running,
         "clear" => !a.pane.term.is_alt_screen(),
         _ => true,
     }

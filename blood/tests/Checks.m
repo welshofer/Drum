@@ -183,6 +183,23 @@ int main(void) {
         Check(whole[1].doubleValue > 0.001 && fabs(whole[0].doubleValue / whole[1].doubleValue - 0.36) < 0.12, @"another phosphor and face draw too, in one colour");
         Check([core is:@"running"] && [text() containsString:@"curly"], @"and the shell and its screen were left alone");
 
+        // The folder in the title bar comes from the system: the shell is not asked to report it.
+        Type(view, @"unset PROMPT_COMMAND precmd_functions; cd /usr/bin\r");
+        Check(Until(^BOOL { return [app.window.subtitle isEqual:@"/usr/bin"]; }), [@"the title bar follows the shell's folder: " stringByAppendingString:app.window.subtitle]);
+
+        // Quitting with a program in front.
+        __block int asked = 0;
+        BOOL (^question)(void) = app.question;
+        app.question = ^{ asked++; return NO; };
+        Wait(1.1);
+        Check([app windowShouldClose:app.window] && asked == 0, @"at the prompt nothing is asked before closing");
+        Type(view, @"sleep 60\r");
+        Check(Until(^BOOL { return [core is:@"busy"]; }), @"a program in front is noticed");
+        Check([app applicationShouldTerminate:NSApp] == NSTerminateCancel && ![app windowShouldClose:app.window] && asked == 2, @"quitting and closing ask first, and Cancel keeps both");
+        [core insert:@"\x03"];
+        Check(Until(^BOOL { return ![core is:@"busy"]; }), @"and nothing is asked once it has ended");
+        app.question = question;
+
         // Input methods.
         [view setMarkedText:@"にほ" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
         NSRect caret = [view firstRectForCharacterRange:NSMakeRange(0, 1) actualRange:nil];
@@ -195,6 +212,16 @@ int main(void) {
         // Selection, search, menus.
         [core command:@"select_all"];
         Check([[core text:@"selection"] containsString:@"curly"], @"Select All selects the session");
+        NSPasteboard *board = [NSPasteboard pasteboardWithUniqueName];
+        Check([view validRequestorForSendType:NSPasteboardTypeString returnType:nil] == view && ![view validRequestorForSendType:NSPasteboardTypeString returnType:NSPasteboardTypeString]
+            && [view writeSelectionToPasteboard:board types:@[NSPasteboardTypeString]] && [[board stringForType:NSPasteboardTypeString] containsString:@"curly"],
+            @"Services of other apps get the selected text and can't type");
+        [core search:@"" options:0];
+        [view mouseDown:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(200, 40) modifierFlags:0 timestamp:DRMNow()
+            windowNumber:app.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+        [view mouseUp:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:NSMakePoint(200, 40) modifierFlags:0 timestamp:DRMNow()
+            windowNumber:app.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+        Check(![core can:@"copy"] && ![view validRequestorForSendType:NSPasteboardTypeString returnType:nil], @"a click ends the selection, and there is nothing to copy");
         NSMenu *edit = [NSApp.mainMenu itemWithTitle:@"Edit"].submenu;
         [edit performActionForItemAtIndex:[edit indexOfItemWithTitle:@"Find…"]];
         Wait(0.1);
@@ -205,6 +232,7 @@ int main(void) {
         Check(!crowded, crowded ?: @"  with nothing cut short or overlapping");
         [core search:@"curly" options:0];
         Check([[core text:@"find"] containsString:@"of"], [@"Find counts its matches: " stringByAppendingString:[core text:@"find"]]);
+        Check([[core text:@"selection"] isEqual:@"curly"], @"and selects the match, ready to copy");
         [app.window.firstResponder doCommandBySelector:@selector(cancelOperation:)];
         Check(bar.hidden && app.window.firstResponder == view, @"Escape closes it and gives the keyboard back");
         float size = 0, larger = 0;
@@ -214,7 +242,11 @@ int main(void) {
         Check(larger == size + 1, @"the font zooms from the menu");
         BOOL menus = YES;
         for (NSString *name in @[@"Drum", @"File", @"Edit", @"View", @"Tube", @"Window", @"Help"]) menus = menus && [NSApp.mainMenu itemWithTitle:name];
-        Check(menus, @"every menu is there");
+        for (NSArray<NSString *> *each in @[@[@"Edit", @"Use Option as Meta Key", @"Clear to Start"], @[@"View", @"Scroll to Top", @"Scroll to Bottom", @"Page Up", @"Page Down"], @[@"Tube", @"Power Cycle", @"Reset Terminal", @"Retry Shell"], @[@"Help", @"Drum Help"]]) {
+            NSMenu *menu = [NSApp.mainMenu itemWithTitle:each[0]].submenu;
+            for (NSString *title in [each subarrayWithRange:NSMakeRange(1, each.count - 1)]) menus = menus && [menu itemWithTitle:title].keyEquivalent.length;
+        }
+        Check(menus, @"every menu is there, with its shortcuts");
 
         // VoiceOver.
         NSRange selected = view.accessibilitySelectedTextRange, line = [view accessibilityRangeForLine:0];
@@ -263,6 +295,8 @@ int main(void) {
         Type(view, @"exit 3\r");
         Check(Until(^BOOL { return [text() containsString:@"[shell exited (exit 3)] restarting"]; }), @"an exit is announced");
         Check(Until(^BOOL { return [core is:@"running"]; }), @"and a new shell follows");
+        Type(view, @"echo now in $PWD.\r");
+        Check(Until(^BOOL { return [text() containsString:@"now in /usr/bin."]; }), @"in the folder where the last one was");
         Check([app applicationShouldTerminate:NSApp] == NSTerminateCancel, @"the first quit waits for the tube to go dark");
         Wait(0.1);
         Check(Lit(Shot(view, @"quitting")) < 0.6, @"which it does");

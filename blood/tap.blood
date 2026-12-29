@@ -1,13 +1,15 @@
 /// A tap on the shell's output, ahead of the emulator. It lifts out the three operating system
 /// commands Drum has its own rules for: clipboard writes (52), semantic prompts (133) and
-/// iTerm2 inline images (1337;File=). Everything else passes through untouched.
+/// iTerm2 inline images (1337;File=). It also takes two short requests the emulator doesn't know:
+/// titles put aside (CSI 22 t and 23 t) and claims on Shift with the mouse (XTSHIFTESCAPE).
+/// Everything else passes through untouched.
 namespace drum
 
 pub const MAX_OSC_52: u64 = 87_424
 pub const MAX_OSC_IMAGE: u64 = 48_000_000
 
 @derive(Copy, Eq, Show)
-priv enum TapState { Ground, Escape, Number, Body, BodyEscape, Drop, DropEscape }
+priv enum TapState { Ground, Escape, Csi, Number, Body, BodyEscape, Drop, DropEscape }
 
 @derive(Copy, Eq, Show)
 pub enum Tapped {
@@ -17,6 +19,10 @@ pub enum Tapped {
     Held
     /// `body` holds the payload after the first semicolon.
     Osc(u64)
+    /// Put the title aside, or bring the last one back.
+    TitleAside(bool)
+    /// The program claims the mouse even with Shift held, or gives that up.
+    ShiftTaken(bool)
     Done
 }
 
@@ -60,9 +66,34 @@ pub fn Tap.next(mut t: Tap, data: [u8], mut at: u64) -> Tapped {
                 if b == 0x1b { return t.release_before_escape() }
                 t.held.push_byte(b)
                 at += 1
+                // Only what can still become one of the two is held back: colours are everywhere.
+                if b == '[' && (at == data.len() || data[at] == '2' || data[at] == '>') {
+                    t.state = .Csi
+                    continue
+                }
                 if b != ']' { return t.release() }
                 t.state = .Number
                 t.code = 0
+            },
+            .Csi => {
+                if b == 0x1b { return t.release_before_escape() }
+                t.held.push_byte(b)
+                at += 1
+                if (b >= '0' && b <= '9') || b == ';' || b == '>' {
+                    if t.held.len() > 9 { return t.release() }
+                    continue
+                }
+                let what: str = t.held.to_str() ?? ""
+                let known: Tapped = match what {
+                    "\u{1B}[22t" | "\u{1B}[22;0t" | "\u{1B}[22;2t" | "\u{1B}[22;0;0t" | "\u{1B}[22;2;0t" => .TitleAside(true),
+                    "\u{1B}[23t" | "\u{1B}[23;0t" | "\u{1B}[23;2t" | "\u{1B}[23;0;0t" | "\u{1B}[23;2;0t" => .TitleAside(false),
+                    "\u{1B}[>1s" => .ShiftTaken(true),
+                    "\u{1B}[>s" | "\u{1B}[>0s" => .ShiftTaken(false),
+                    _ => return t.release(),
+                }
+                t.state = .Ground
+                t.held.clear()
+                return known
             },
             .Number => {
                 if b == 0x1b { return t.release_before_escape() }

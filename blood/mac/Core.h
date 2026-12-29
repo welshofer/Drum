@@ -16,6 +16,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Run waiting effects and reschedule. Call after anything that changes the app.
 - (void)settle;
 - (void)close;
+/// Ask the system what is in front in the terminal, and tell Blood. With `folder`, also where the
+/// shell is, which can take a while on a network volume and so happens elsewhere.
+- (void)lookAtShellAndFolder:(BOOL)folder;
+- (void)check:(NSDictionary<NSString *, NSString *> *)what;
 
 - (NSString *)text:(NSString *)what;
 - (nullable id)json:(NSString *)what;
@@ -27,7 +31,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)change:(NSString *)control to:(NSString *)value;
 - (void)insert:(NSString *)text;
 - (void)paste:(NSString *)text;
-- (void)drop:(NSArray<NSURL *> *)files;
+/// NO when the files are refused.
+- (BOOL)drop:(NSArray<NSURL *> *)files;
 - (void)search:(NSString *)query options:(uint32_t)options;
 /// What went wrong, or nil.
 - (nullable NSString *)addProfile:(nullable NSData *)file;

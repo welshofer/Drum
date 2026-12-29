@@ -258,7 +258,7 @@ priv fn Pane.paint_text(mut p: Pane, mut f: Frame, g: Grid, row: u64, now: f64) 
         let v = if order.len() > 0 { visual_of(order, col) } else { col }
         let x = g.left + v.to_f32() * g.w * zoom.x
         let color = ink.text
-        if chosen is .Some((from, to)) && col >= from && col < to { color = BLACK }
+        if chosen is .Some((from, to)) && col >= from && col < to { color = p.crt.selection_text() }
         let cp = scalar_of(s, abs, c)
         let look = face_of(st)
         if cp > 32 && cp != 0x10eeee {
@@ -331,8 +331,9 @@ pub fn Pane.caret(p: Pane) -> Option<Caret> {
     let col = std.num.min(c.col, s.cols - 1)
     let abs = s.live_abs_row(c.row)
     let under = cell_at(s, abs, col)
-    if under.width_bits() == vt.WIDE_TAIL && col > 0 { return .Some(Caret { row, col: col - 1, cells: 2, shape: c.shape, blink: c.blink }) }
-    .Some(Caret { row, col, cells: if under.width_bits() == vt.WIDE_PRIMARY { 2 } else { 1 }, shape: c.shape, blink: c.blink })
+    let blink = c.blink && !p.still_caret
+    if under.width_bits() == vt.WIDE_TAIL && col > 0 { return .Some(Caret { row, col: col - 1, cells: 2, shape: c.shape, blink }) }
+    .Some(Caret { row, col, cells: if under.width_bits() == vt.WIDE_PRIMARY { 2 } else { 1 }, shape: c.shape, blink })
 }
 
 pub fn Pane.caret_lit(p: Pane, c: Caret, now: f64) -> bool {

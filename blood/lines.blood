@@ -70,7 +70,28 @@ pub fn row_end(s: vt.Screen, row: u64) -> u64 {
     0
 }
 
-pub fn wrapped(s: vt.Screen, row: u64) -> bool { row < s.pages.total_rows && s.row_meta(row).is_wrapped() }
+/// One past the last column that a program has put something in, spaces included.
+pub fn row_length(s: vt.Screen, row: u64) -> u64 {
+    let end = s.cols
+    while end > 0 {
+        let c = cell_at(s, row, end - 1)
+        if c.width_bits() == vt.WIDE_TAIL || scalar_of(s, row, c) != 0 { return end }
+        end -= 1
+    }
+    0
+}
+
+/// Whether the line on `row` goes on in the next one. The emulator marks a row when text runs on
+/// from it and keeps the mark when a program then writes something else there. Text that runs on
+/// has filled its row, unless a wide character came next and had no room.
+pub fn wrapped(s: vt.Screen, row: u64) -> bool {
+    if row + 1 >= s.pages.total_rows { return false }
+    let meta = s.row_meta(row)
+    if !meta.is_wrapped() { return false }
+    let width = if meta.is_double_width() { s.cols / 2 } else { s.cols }
+    let length = row_length(s, row)
+    length >= width || (length + 1 == width && cell_at(s, row + 1, 0).width_bits() == vt.WIDE_PRIMARY)
+}
 
 /// The rows of the soft-wrapped line that `row` is part of, inclusive.
 pub fn line_rows(s: vt.Screen, row: u64) -> (u64, u64) {
@@ -101,6 +122,9 @@ pub fn Line.add(mut l: Line, s: vt.Screen, row: u64, from: u64, to: u64) {
 
 pub fn Line.str(l: Line) -> str { l.text.to_str() ?? "" }
 
+/// Whether byte `at` is the first of its cell, or the end of the text.
+pub fn Line.starts_cell(l: Line, at: u64) -> bool { at == 0 || at >= l.spots.len() || l.spots[at] != l.spots[at - 1] }
+
 /// Rows `from..=to` as one line, trailing blanks dropped.
 pub fn joined_line(s: vt.Screen, from: u64, to: u64) -> Line {
     let l = Line.new()
@@ -124,4 +148,21 @@ pub fn Line.cells(l: Line, s: vt.Screen, from: u64, to: u64) -> Vec<Span> {
         }
     }
     out
+}
+
+/// The text from `first` to `last`, both included, as people see it: a line that wraps is one line,
+/// and empty lines count only between others.
+pub fn text_between(s: vt.Screen, first: Spot, last: Spot) -> str {
+    let l = Line.new()
+    let breaks: u64 = 0
+    for row in first.row..std.num.min(last.row + 1, s.pages.total_rows) {
+        if row > first.row && !wrapped(s, row - 1) { breaks += 1 }
+        let from = if row == first.row { first.col } else { 0 }
+        let to = std.num.min(row_length(s, row), if row == last.row { last.col + 1 } else { s.cols })
+        if from >= to { continue }
+        for _ in 0..breaks { l.text.push_byte('\n') }
+        breaks = 0
+        l.add(s, row, from, to)
+    }
+    l.text.into_str_lossy()
 }

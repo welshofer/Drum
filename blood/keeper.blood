@@ -1,0 +1,125 @@
+/// Keeps a selection on the text it was made on while programs print. The emulator moves it along
+/// with scrolling lines; this notices when other text takes the place of what was selected, and
+/// makes sure Copy never hands that over.
+namespace drum
+
+/// How often a selection is compared with the screen after output.
+pub const LOOK_EVERY: f64 = 0.1
+
+/// What was selected when the first output after it arrived.
+priv struct Noted {
+    /// All of it, if all of it was on the live screen. Lines above that cannot change.
+    priv text: Option<str>
+    /// The rows of it that were on the live screen, the last one last.
+    priv rows: Vec<str>
+    /// A program was in the middle of a picture, so this may never have shown.
+    priv half_drawn: bool
+}
+
+pub struct Keeper {
+    priv noted: Option<Noted> = .None
+    priv misses: u64 = 0
+    pub look_at: Option<f64> = .None
+}
+
+/// Everything selected goes through here, so what is highlighted is what is copied: half of a wide
+/// character counts as a whole one.
+pub fn Pane.pick(mut p: Pane, range: Option<(Spot, Spot)>) {
+    p.keeper = Keeper {}
+    p.picks += 1
+    p.touch()
+    let .Some((first, last)) = range else {
+        p.term.clear_selection()
+        return
+    }
+    let s = screen(p.term)
+    let from = if first.col > 0 && cell_at(s, first.row, first.col).width_bits() == vt.WIDE_TAIL { Spot { row: first.row, col: first.col - 1 } } else { first }
+    let to = if last.col + 1 < s.cols && cell_at(s, last.row, last.col).width_bits() == vt.WIDE_PRIMARY { Spot { row: last.row, col: last.col + 1 } } else { last }
+    p.term.set_selection(selection_of(from, to))
+}
+
+pub fn Pane.picked(p: Pane) -> Option<(Spot, Spot)> {
+    let .Some(sel) = p.term.selection() else { return .None }
+    let (a, b) = sel.ordered()
+    if b.abs_row >= p.term.total_rows() { return .None }
+    .Some((Spot { row: a.abs_row, col: a.col }, Spot { row: b.abs_row, col: b.col }))
+}
+
+/// The selected text, never what a program has written over it since. When that is no longer known
+/// there is nothing to copy.
+pub fn Pane.picked_text(p: Pane) -> str {
+    let .Some((first, last)) = p.picked() else { return "" }
+    if p.keeper.noted is .Some(n) {
+        if n.text is .Some(text) { return text.clone() }
+        if n.half_drawn && p.term.modes().sync_output { return "" }
+        if p.selected_rows(n.rows.len()) != n.rows { return "" }
+    } else if p.term.modes().sync_output {
+        return ""
+    }
+    text_between(screen(p.term), first, last)
+}
+
+/// Whether there is something to copy; line breaks alone are not. Stops at the first letter.
+pub fn Pane.has_picked_text(p: Pane) -> bool {
+    let .Some((first, last)) = p.picked() else { return false }
+    if p.keeper.noted is .Some(n) && n.text is .Some(text) { return !text.replace("\n", "").is_empty() }
+    let s = screen(p.term)
+    for row in first.row..last.row + 1 {
+        let from = if row == first.row { first.col } else { 0 }
+        if row_length(s, row) > from { return p.keeper.noted.is_none() || !p.picked_text().is_empty() }
+    }
+    false
+}
+
+/// What the last `count` rows of the selection say. Blanks at the end of a line don't count, since
+/// many programs erase a line and write the same again.
+priv fn Pane.selected_rows(p: Pane, count: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some((first, last)) = p.picked() else { return out }
+    let s = screen(p.term)
+    let n = std.num.min(count, last.row + 1 - first.row)
+    for row in last.row + 1 - n..last.row + 1 {
+        let l = Line.new()
+        let to = if wrapped(s, row) { s.cols } else { row_end(s, row) }
+        l.add(s, row, if row == first.row { first.col } else { 0 }, std.num.min(to, if row == last.row { last.col + 1 } else { s.cols }))
+        out.push(l.text.into_str_lossy())
+    }
+    out
+}
+
+/// Before output: remember what is selected.
+pub fn Pane.note_selection(mut p: Pane) {
+    if p.keeper.noted.is_some() { return }
+    let .Some((first, last)) = p.picked() else { return }
+    let s = screen(p.term)
+    let live = s.live_abs_row(0)
+    let on_screen = if last.row < live { 0 } else { last.row + 1 - std.num.max(first.row, live) }
+    let half_drawn = p.term.modes().sync_output
+    let rows = p.selected_rows(on_screen)
+    let text: Option<str> = if !half_drawn && first.row >= live { .Some(text_between(s, first, last)) } else { .None }
+    p.keeper.noted = .Some(Noted { text, rows, half_drawn })
+}
+
+/// After output: look soon whether the text is still there.
+pub fn Pane.watch_selection(mut p: Pane, now: f64) {
+    if p.term.selection().is_none() {
+        p.keeper = Keeper {}
+        return
+    }
+    if p.keeper.look_at.is_none() && p.keeper.noted is .Some(n) && n.rows.len() > 0 { p.keeper.look_at = .Some(now + LOOK_EVERY) }
+}
+
+/// Ends the selection when other text was in its place twice in a row.
+pub fn Pane.look_at_selection(mut p: Pane, now: f64) {
+    let .Some(due) = p.keeper.look_at else { return }
+    if now < due { return }
+    p.keeper.look_at = .None
+    let same = match p.keeper.noted { .Some(n) => p.selected_rows(n.rows.len()) == n.rows, .None => true }
+    if same {
+        p.keeper.misses = 0
+        return
+    }
+    // The picture is held back until the program is done, so the old text is still on show.
+    if !p.holding(now) { p.keeper.misses += 1 }
+    if p.keeper.misses >= 2 { p.pick(.None) } else { p.keeper.look_at = .Some(now + LOOK_EVERY) }
+}

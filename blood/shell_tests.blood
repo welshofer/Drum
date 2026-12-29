@@ -46,7 +46,15 @@ test "the shell is told it is a login shell and which terminal it is in" {
     let (tool, args) = shell_command("/bin/zsh", true)
     assert tool == "/bin/bash" && args[4] == "-zsh" && args[5] == "/bin/zsh"
     assert shell_command("/opt/fish", false) == ("/opt/fish", ["-l"])
-    let env = shell_env("/bin/zsh", "0.1.0", true)
-    assert env.contains(("TERM", "xterm-256color")) && env.contains(("TERM_PROGRAM", "Drum")) && env.len() == 5
-    assert shell_env("/bin/zsh", "0.1.0", false).contains(("LANG", "en_US.UTF-8"))
+    match shell_env("/bin/zsh", "0.1.0", "de_CH.UTF-8") {
+        .Overlay { set, .. } => {
+            assert set.contains(("TERM", "xterm-256color")) && set.contains(("TERM_PROGRAM", "Drum")) && set.len() == 6
+            assert set.contains(("TERM_PROGRAM_VERSION", "0.1.0")) && set.contains(("LANG", "de_CH.UTF-8"))
+        },
+        _ => { assert false },
+    }
+    match shell_env("/bin/zsh", "", "") {
+        .Overlay { set, unset } => { assert set.len() == 4 && unset == ["TERM_PROGRAM_VERSION"] },
+        _ => { assert false },
+    }
 }

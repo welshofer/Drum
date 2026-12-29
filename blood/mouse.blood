@@ -51,9 +51,9 @@ pub fn Pane.flat(p: Pane, at: Point, now: f64) -> Point {
     p.crt.for_rendering(p.resizing, p.reduce_motion).source(at, p.stage, wrap_time(now))
 }
 
-/// Shift hands the mouse back to the terminal, as in every other one.
+/// Shift hands the mouse back to the terminal, unless the program has claimed that as well.
 priv fn Pane.program_wants(p: Pane, mods: u32) -> bool {
-    p.term.modes().mouse_tracking != .None && mods & MOD_SHIFT == 0
+    p.term.modes().mouse_tracking != .None && (mods & MOD_SHIFT == 0 || p.shift_taken)
 }
 
 priv fn Press.button(b: Press) -> vt.MouseButton {
@@ -129,6 +129,7 @@ priv fn Pane.press_down(mut p: Pane, e: Pointer, flat: Point, home: str, cwd: st
     }
     if p.program_wants(e.mods) {
         p.mouse.holding = .Program
+        p.pick(.None)
         p.report(e.press.button(), .Press, flat, e.mods)
         return .Nothing
     }
@@ -154,11 +155,10 @@ priv fn Pane.select_from(mut p: Pane, e: Pointer, flat: Point) {
     p.selecting.press = .Some(aim)
     p.selecting.seed = seed_for(screen(p.term), aim.at, e.clicks)
     if p.selecting.seed is .Some(seed) {
-        p.term.set_selection(selection_of(seed.first, seed.last))
+        p.pick(.Some((seed.first, seed.last)))
     } else {
-        p.term.clear_selection()
+        p.pick(.None)
     }
-    p.touch()
 }
 
 priv fn Pane.select_to(mut p: Pane, aim: Aim) {
@@ -170,11 +170,9 @@ priv fn Pane.select_to(mut p: Pane, aim: Aim) {
     } else {
         .None
     }
-    match range {
-        .Some((a, b)) => p.term.set_selection(selection_of(a, b)),
-        .None => p.term.clear_selection(),
-    }
-    p.touch()
+    // While the mouse rests past an edge the same range comes again; output since then stands.
+    let now: Option<(Spot, Spot)> = p.picked()
+    if range.is_none() || range != now { p.pick(range) }
 }
 
 priv fn Pane.drag(mut p: Pane, e: Pointer, flat: Point) {
@@ -280,8 +278,7 @@ pub fn Pane.select_all(mut p: Pane) {
     let s = screen(p.term)
     let last = s.pages.total_rows
     while last > 1 && row_end(s, last - 1) == 0 { last -= 1 }
-    p.term.set_selection(selection_of(Spot { row: 0, col: 0 }, Spot { row: last - 1, col: s.cols - 1 }))
-    p.touch()
+    p.pick(.Some((Spot { row: 0, col: 0 }, Spot { row: last - 1, col: s.cols - 1 })))
 }
 
 /// Where a point of the flat picture shows on the curved glass; the inverse of `flat`, found by
