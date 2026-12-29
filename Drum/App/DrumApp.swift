@@ -69,6 +69,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let dockBell = DockBell()
     private var quitArmed = false
 
+    /// macOS would offer accented letters for a held key and repeat no letter at
+    /// all. It looks once, so say so before the first key. If someone has set
+    /// this for all apps, that still counts.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.register(defaults: ["ApplePressAndHoldEnabled": false])
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         state.audio.bellMissed = dockBell.show
         state.audio.setActive(NSApp.isActive)
