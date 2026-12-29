@@ -1166,6 +1166,21 @@ struct TerminalSessionTests {
         #expect(heard?.map { $0 == "I" ? "in" : $0 == "O" ? "out" : $0 } == ["in", "out", "out", "out", "in", "out", "in", "out", "in"])
     }
 
+    @Test func servicesGetSelectedTextAndTypeNothing() throws {
+        let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        view.feed(text: "some text")
+        #expect(view.validRequestor(forSendType: .string, returnType: nil) == nil, "Nothing is selected")
+        #expect(!view.writeSelection(to: pasteboard, types: [.string]))
+        view.selection.setSelection(start: Position(col: 0, row: 0), end: Position(col: 4, row: 0))
+        #expect(view.validRequestor(forSendType: .string, returnType: nil) as? DrumTerminalView === view)
+        #expect(view.validRequestor(forSendType: .string, returnType: .init("")) as? DrumTerminalView === view)
+        #expect(!view.writeSelection(to: pasteboard, types: [.rtf]) && pasteboard.types?.isEmpty != false)
+        #expect(view.writeSelection(to: pasteboard, types: [.rtf, .string]) && pasteboard.string(forType: .string) == "some")
+        #expect(view.validRequestor(forSendType: .string, returnType: .string) == nil && view.validRequestor(forSendType: nil, returnType: .string) == nil)
+    }
+
     @Test(arguments: [("de-DE", "de_DE.UTF-8"), ("pt-BR", "pt_BR.UTF-8"), ("zh-Hans-CN", "zh_CN.UTF-8"), ("en-GB", "en_GB.UTF-8"),
                       ("sr-Latn-RS", "sr_RS.UTF-8@latin"), ("sr-Cyrl-RS", "sr_RS.UTF-8"), ("es-Latn-ES", "es_ES.UTF-8"),
                       ("en-DE", "en_US.UTF-8"), ("tlh", "en_US.UTF-8"), ("", "en_US.UTF-8")])

@@ -13,4 +13,20 @@ extension DrumTerminalView {
         for item in menu.items { item.target = self }
         return menu
     }
+
+    /// Services of other apps can use the selected text, from the app menu and
+    /// the right-click menu. None of them gets to type here.
+    override func validRequestor(forSendType sendType: NSPasteboard.PasteboardType?, returnType: NSPasteboard.PasteboardType?) -> Any? {
+        let returnsNothing = returnType?.rawValue.isEmpty ?? true // AppKit may say it either way.
+        guard sendType == .string, returnsNothing else { return super.validRequestor(forSendType: sendType, returnType: returnType) }
+        return keeper.hasText ? self : nil
+    }
+}
+
+extension DrumTerminalView: @MainActor NSServicesMenuRequestor {
+    func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard types.contains(.string), keeper.hasText, let text = keeper.text else { return false }
+        pboard.clearContents()
+        return pboard.setString(text, forType: .string)
+    }
 }

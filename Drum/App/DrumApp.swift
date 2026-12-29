@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         state.audio.bellMissed = dockBell.show
         state.audio.setActive(NSApp.isActive)
+        NSApp.registerServicesMenuSendTypes([.string], returnTypes: [])
         DrumBundle.prepareForLaunch()
         DrumBundle.armSnapshots(state: state)
     }
