@@ -9,8 +9,23 @@ struct SettingsView: View {
             Tab("Sound", systemImage: "speaker.wave.2") { SoundSettingsView() }
             Tab("Terminal", systemImage: "terminal") { TerminalSettingsView() }
         }
-        .frame(width: 500, height: 660)
+        .frame(minWidth: 500, maxWidth: 500, minHeight: 150, maxHeight: .infinity)
+        .background(ResizableWindow())
     }
+}
+
+/// SwiftUI gives the Settings window limits, but no way to resize it. With the
+/// flag, macOS also keeps it no higher than its display. Every tab scrolls.
+private struct ResizableWindow: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            window?.styleMask.insert(.resizable)
+        }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) {}
 }
 
 private struct AppearanceSettingsView: View {
@@ -46,6 +61,11 @@ private struct AppearanceSettingsView: View {
                     .help("Adds subtle motion to the CRT picture. Cursor blinking, terminal updates, and power transitions are separate. Reduce Motion pauses wobble.")
                 CRTSlidersView(crt: $state.crt)
                     .disabled(!state.crt.enabled)
+                HStack {
+                    Button("Reset tube to defaults") { state.resetTube() }
+                        .disabled(!state.crt.enabled)
+                    RestoreAppearanceButton()
+                }
             } header: {
                 Text("Tube")
             } footer: {
@@ -62,7 +82,7 @@ private struct AppearanceSettingsView: View {
                         Text(font.title).tag(font)
                     }
                 }
-                LabeledSlider("Size", value: $state.fontSize, in: 8...48, format: "%.0f pt")
+                LabeledSlider("Size", value: $state.sliderFontSize, in: 8...48, format: "%g pt")
             }
         }
         .formStyle(.grouped)
@@ -77,18 +97,22 @@ struct CRTSlidersView: View {
         LabeledSlider("Brightness", value: $crt.brightness, in: 0.5...2, format: "%.2f×")
         LabeledSlider("Curvature X", value: $crt.barrelX, in: 0...0.15, format: "%.3f")
         LabeledSlider("Curvature Y", value: $crt.barrelY, in: 0...0.15, format: "%.3f")
-        LabeledSlider("Sync wobble", value: $crt.wobble, in: 0...0.01, format: "%.4f")
+        LabeledSlider("Wobble amount", value: $crt.wobble, in: 0...0.01, format: "%.4f")
+            .disabled(!crt.animated)
         LabeledSlider("Scanlines", value: $crt.scanlines, in: 0...0.5, format: "%.2f")
         LabeledSlider("Aperture grille", value: $crt.grille, in: 0...0.3, format: "%.2f")
         LabeledSlider("Vignette", value: $crt.vignette, in: 0...1.5, format: "%.2f")
         LabeledSlider("Bezel radius", value: $crt.bezelCornerRadius, in: 0...120, format: "%.0f pt")
-        Button("Reset tube to defaults") {
-            let phosphor = crt.phosphor
-            let mode = crt.colourMode
-            crt = CRTSettings()
-            crt.phosphor = phosphor
-            crt.colourMode = mode
-        }
+    }
+}
+
+struct RestoreAppearanceButton: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        Button("Restore Unsaved Look") { state.restoreAppearance() }
+            .disabled(!state.canRestoreAppearance)
+            .help("Brings back the last look that a profile or a reset replaced, if it was not saved as a profile.")
     }
 }
 

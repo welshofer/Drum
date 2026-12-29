@@ -21,8 +21,12 @@ That feeling is the inspiration. Drum is an independent project with its own Swi
 - Offers amber, green, white, and custom phosphors, plus a **Preserve Colours** mode for ANSI and true-colour output.
 - Includes Glass TTY VT220, IBM VGA 8×16, and system monospace fonts, with quick font zoom.
 - Saves complete appearance profiles and imports/exports them as JSON. Vintage Amber, Green Screen, Cool White, and Daily Driver are included.
+- Keeps 500 to 10,000 lines of history. Selected text stays selected while more output arrives, as long as it is in the history.
+- Takes dropped files as paths, offers Copy and Paste on right-click, and shows a bell in the Dock while another app is in front.
 - Provides optional synthesized boot tones, terminal bells, key clicks, CRT flyback whine, and system hum. Sounds start off and pause when Drum is inactive.
 - Lets you turn CRT effects off while keeping the same running shell.
+- Shows the shell's current folder in the title bar.
+- Asks before closing or quitting while a program runs in the foreground.
 
 Drum is an early project. Cathode's adjustable bit rate, transparency, noise, flicker, and slowly fading phosphor persistence are inspirations for the future; they aren't features of Drum today. Tabs and split panes are also outside the current scope.
 
@@ -81,10 +85,26 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 | --- | --- |
 | ⌘+ / ⌘− | Increase / decrease font size |
 | ⌘0 | Reset the selected font to its recommended size |
+| ⌘← / ⌘→ | Go to the start / end of the line you are typing |
+| ⌘⌫ | Delete the line up to the cursor, or all of it in zsh |
+| ⌘K | Clear the history and the screen above the line you are typing |
+| ⌘Home / ⌘End | Scroll to the start / end of the history |
+| ⌘Page Up / ⌘Page Down | Scroll by a page |
+| ⌘F | Find text in the terminal and its scrollback, latest match first |
+| ⌘G / ⌘⇧G | Next / previous match |
 | ⌘R | Power cycle the picture while the shell keeps running |
+| ⌥⌘R | Reset the terminal when a program has left it garbled |
 | ⌘⇧R | Retry a failed shell launch, when available |
 
+On a laptop, fn with an arrow key makes Home (←), End (→), Page Up (↑) and Page Down (↓).
+
+Drop files on the terminal to insert their paths, ready to use as arguments.
+
+In a program that uses the mouse, such as tmux or htop, hold Shift to select text with it.
+
 Font size stays within 8–48 pt. Font changes reflow text and clear its selection while preserving the running process and terminal modes. Reduce Motion pauses sync wobble.
+
+If your keyboard layout puts characters such as `[`, `]` or `@` on Option, turn off **Edit → Use Option as Meta Key** (⌥⌘O).
 
 Drum runs real shell commands with your user account's normal permissions. It is not sandboxed. Terminal-origin clipboard access is disabled by default; see the Terminal settings before opting in.
 

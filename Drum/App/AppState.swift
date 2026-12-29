@@ -45,6 +45,25 @@ final class AppState {
     var preset: PhosphorPreset { didSet { store.save(preset, for: .preset) } }
     var font: TerminalFontChoice { didSet { store.save(font, for: .font) } }
     var fontSize: Double { didSet { store.save(fontSize, for: .fontSize) } }
+    /// Off, Option types the layout's own characters: many layouts put
+    /// brackets, braces, pipe and @ there.
+    var optionAsMeta: Bool {
+        didSet {
+            store.save(optionAsMeta, for: .optionAsMeta)
+            terminal.view.optionSendsMeta = optionAsMeta
+        }
+    }
+    /// Lines kept above the screen.
+    var scrollback: Int {
+        didSet {
+            store.save(scrollback, for: .scrollback)
+            terminal.view.scrollback = scrollback
+        }
+    }
+    static let scrollbackChoices = [500, 1_000, 5_000, 10_000]
+    /// The last look that a profile or a tube reset replaced and that no profile
+    /// holds. Kept until Drum quits.
+    var unsavedAppearance: AppearanceConfiguration?
     private(set) var userProfiles: [AppearanceProfile] { didSet { store.save(userProfiles, for: .profiles) } }
 
     var sound: SoundSettings {
@@ -69,10 +88,7 @@ final class AppState {
         self.audio = audio
         let store = SettingsStore(defaults: defaults)
         self.store = store
-        var seen = Set<String>()
-        userProfiles = (store.load([AppearanceProfile].self, for: .profiles) ?? [])
-            .filter { UUID(uuidString: $0.id) != nil && (try? ProfileValidation.name($0.name)) != nil && seen.insert($0.id).inserted }
-            .prefix(AppearanceProfile.maximumCount).map { $0 }
+        userProfiles = store.loadProfiles()
         sound = store.load(SoundSettings.self, for: .sound) ?? SoundSettings()
         let appearance = store.loadAppearance()
         crt = appearance.crt
@@ -80,7 +96,12 @@ final class AppState {
         let font = store.load(TerminalFontChoice.self, for: .font) ?? .glassTTY
         self.font = font
         fontSize = font.normalizedSize(store.load(Double.self, for: .fontSize) ?? font.defaultSize)
+        optionAsMeta = store.load(Bool.self, for: .optionAsMeta) ?? true
+        let lines = store.load(Int.self, for: .scrollback) ?? Self.scrollbackChoices[0]
+        scrollback = Self.scrollbackChoices.contains(lines) ? lines : Self.scrollbackChoices[0]
         store.save(fontSize, for: .fontSize)
+        terminal.view.scrollback = scrollback
+        terminal.view.optionSendsMeta = optionAsMeta
         audio.configure(sound)
         terminal.view.soundEvents = audio
         terminal.view.keyClicksEnabled = sound.keyClick.enabled && sound.gain(for: .keyClick) > 0
@@ -111,6 +132,16 @@ final class AppState {
         fontSize = font.defaultSize
     }
 
+    /// Whole points only: bitmap faces need them, and each new size resizes the
+    /// shell.
+    var sliderFontSize: Double {
+        get { fontSize }
+        set {
+            let size = newValue.rounded()
+            if size != fontSize { fontSize = size }
+        }
+    }
+
     func zoomFont(by points: Double) {
         guard points.isFinite else { return }
         fontSize = min(max(font.normalizedSize(fontSize) + points, 8), 48)
@@ -122,8 +153,15 @@ final class AppState {
 
     func addUserProfile(_ profile: AppearanceProfile) throws -> AppearanceProfile {
         guard userProfiles.count < AppearanceProfile.maximumCount else { throw ProfileError.tooMany }
-        userProfiles.append(profile)
-        return profile
+        let named = AppearanceProfile(id: profile.id, name: distinctName(profile.name), appearance: profile.appearance)
+        userProfiles.append(named)
+        return named
+    }
+
+    /// The profile keeps its name and place, and gives up the look it held.
+    func updateProfile(id: String) {
+        guard let index = userProfiles.firstIndex(where: { $0.id == id }) else { return }
+        userProfiles[index] = AppearanceProfile(id: id, name: userProfiles[index].name, appearance: currentAppearance)
     }
 
     func removeAppearance(id: String) {
@@ -161,7 +199,7 @@ final class AppState {
 struct SettingsStore {
     /// Keep this key stable when adding fields (CRTSettings supplies defaults).
     /// Tuning changes need a selective migration, preserving colour and edits.
-    enum Key: String { case crt = "crt.v3", preset, font, fontSize, sound = "sound.v1", profiles = "profiles.v1" }
+    enum Key: String { case crt = "crt.v3", preset, font, fontSize, optionAsMeta, scrollback, sound = "sound.v1", profiles = "profiles.v1" }
 
     let defaults: UserDefaults
 
@@ -223,6 +261,26 @@ struct SettingsStore {
 
     private struct SavedPhosphor: Decodable {
         let phosphor: Phosphor
+    }
+
+    /// Saved profiles are read one by one, so a record this build cannot read
+    /// (damaged, or written by a newer one) never hides the rest. The next save
+    /// rewrites the whole list, so its original bytes are kept aside first.
+    func loadProfiles() -> [AppearanceProfile] {
+        let key = "drum." + Key.profiles.rawValue
+        guard let data = defaults.data(forKey: key) else { return [] }
+        let records = try? JSONDecoder().decode([SavedProfile].self, from: data)
+        var seen = Set<String>()
+        let profiles = (records ?? []).compactMap(\.profile)
+            .filter { UUID(uuidString: $0.id) != nil && (try? ProfileValidation.name($0.name)) != nil && seen.insert($0.id).inserted }
+            .prefix(AppearanceProfile.maximumCount)
+        if profiles.count != records?.count { defaults.set(data, forKey: key + ".recovery") }
+        return Array(profiles)
+    }
+
+    private struct SavedProfile: Decodable {
+        let profile: AppearanceProfile?
+        init(from decoder: Decoder) { profile = try? AppearanceProfile(from: decoder) }
     }
 
     func save<T: Encodable>(_ value: T, for key: Key) {

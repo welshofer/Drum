@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import QuartzCore
 import SwiftUI
@@ -337,6 +338,308 @@ struct TerminalRenderingTests {
         window.orderFront(nil)
         let restored = try await waitUntil { session.mirror.isVisible && session.mirror.image !== resized }
         #expect(restored)
+    }
+
+    @Test func movingCursorShowsAtOnceAndThenKeepsBlinking() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        window.contentView = view
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(view)
+        view.hasFocus = true
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        view.prefersStillCursor = false // Whatever this Mac prefers.
+        view.feed(text: "text")
+        var lastOn = ContinuousClock.now
+        func blinksOff() async throws -> Bool {
+            // The app's own window can take the focus while it opens.
+            if !view.hasFocus {
+                window.makeKeyAndOrderFront(nil)
+                window.makeFirstResponder(view)
+                view.hasFocus = true
+                session.mirror.updateCaret(from: view)
+            }
+            if session.mirror.caret?.on != false { lastOn = .now }
+            return session.mirror.caret?.on == false
+        }
+        func waitUntilOff() async throws {
+            let deadline = ContinuousClock.now + .seconds(4)
+            while try await !blinksOff(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(session.mirror.caret?.on == false, "An idle cursor blinks off")
+        }
+        for _ in 0..<3 {
+            try await waitUntilOff()
+            let before = try #require(session.mirror.caret)
+            // Well into the dark phase, so the old rhythm would end soon.
+            try await Task.sleep(for: TerminalMirror.blinkHalfPeriod * 6 / 10)
+            view.feed(text: "\u{1B}[C")
+            #expect(try await waitUntil { session.mirror.caret?.rect != before.rect })
+            let moved = ContinuousClock.now
+            #expect(session.mirror.caret?.on == true, "A cursor that just moved must be visible")
+            try await Task.sleep(for: TerminalMirror.blinkHalfPeriod / 2)
+            // On a busy machine the sleep can outlast the new phase as well.
+            if ContinuousClock.now - moved < TerminalMirror.blinkHalfPeriod * 3 / 4 {
+                #expect(session.mirror.caret?.on == true, "The old rhythm must not hide it early")
+            }
+        }
+        // The character under a parked cursor changes its width, not its place.
+        let narrow = try #require(session.mirror.caret)
+        view.feed(text: "\r\n\u{1B}[5 q界A\r")
+        #expect(try await waitUntil {
+            guard let caret = session.mirror.caret else { return false }
+            return caret.style == .blinkBar && caret.rect.width > narrow.rect.width
+        })
+        try await waitUntilOff()
+        let wide = try #require(session.mirror.caret)
+        view.feed(text: "\u{1B}[2P")
+        #expect(try await waitUntil { session.mirror.caret?.rect.width != wide.rect.width })
+        #expect(session.mirror.caret?.rect.origin == wide.rect.origin)
+        // On a busy machine the dark phase can be over by now.
+        if ContinuousClock.now - lastOn < TerminalMirror.blinkHalfPeriod { #expect(session.mirror.caret?.on == false) }
+    }
+
+    /// The mouse redraws what it selects, everything else the whole view.
+    @Test func theCRTPictureShowsASelectionMadeWithoutTheMouse() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        host.attach(view)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        /// Waits until nothing is left to draw, and compares it with the terminal.
+        func picture() async throws -> CGImage {
+            for _ in 0..<30 {
+                let last = session.mirror.image
+                try await Task.sleep(for: .milliseconds(300))
+                guard let last, session.mirror.image === last else { continue }
+                let all = TerminalBitmapStore().capture(view, scale: session.mirror.scale, liveResize: false)
+                #expect(try pixels(last) == pixels(#require(all)))
+                return last
+            }
+            return try #require(nil, "The picture never came to rest")
+        }
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        output("text")
+        let plain = try await picture()
+        view.selectAll()
+        #expect(try await pixels(picture()) != pixels(plain))
+        view.selection.selectNone()
+        #expect(try await pixels(picture()) == pixels(plain))
+        // Output ends the selection when it opens another screen. The scroll bar
+        // fades out at the same time, and has to wait as well.
+        view.selectAll()
+        session.mirror.noteScrollActivity()
+        session.mirror.refresh()
+        let selected = session.mirror.image
+        output("\u{1B}[?2026h\u{1B}[?1049h")
+        #expect(!view.selection.active)
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(session.mirror.image === selected || !view.getTerminal().synchronizedOutputActive, "It is still drawing")
+        output("\u{1B}[?1049l\u{1B}[?2026l")
+        #expect(try await pixels(picture()) == pixels(plain))
+        // SwiftTerm draws what comes back for a typed key before the output ends.
+        view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
+        output("x")
+        #expect(try await pixels(picture()) != pixels(plain))
+    }
+
+    /// SwiftTerm has a thin view of its own for that. The picture gets one as well.
+    @Test func theCRTPictureShowsAProgramsProgress() async throws {
+        let domain = "drum.progress.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let state = AppState(defaults: defaults), session = state.terminal, view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        host.attach(view)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        view.feed(text: "\u{1B}[?25l") // The cursor is up there as well.
+        func report(_ progress: String) { view.dataReceived(slice: Array("\u{1B}]9;4;\(progress)\u{7}".utf8)[...]) }
+        /// The colours of the two points at the top, where the line is.
+        func colours(_ image: CGImage?, _ inset: CGPoint = .zero) throws -> [UInt8] {
+            let area = CGRect(x: inset.x * 2, y: inset.y * 2, width: view.bounds.width * 2, height: 4)
+            return try pixels(#require(image?.cropping(to: area))).enumerated().filter { $0.offset % 4 < 3 }.map(\.element)
+        }
+        func captured() throws -> [UInt8] { try colours(TerminalBitmapStore().capture(view, scale: 2, liveResize: false)) }
+        func picture() throws -> [UInt8] {
+            let renderer = ImageRenderer(content: PictureStage(date: .now).environment(state).frame(width: 600, height: 300))
+            renderer.scale = 2
+            return try colours(renderer.cgImage, CGPoint(x: CRTStage.inset.leading, y: CRTStage.inset.top))
+        }
+        #expect(try await waitUntil { session.mirror.isVisible && session.mirror.image != nil && session.mirror.caret == nil })
+        let nothing = try picture()
+        for progress in ["1;20", "1;50", "2;80", "4;30"] {
+            report(progress)
+            let shown = try picture()
+            #expect(try shown != nothing && captured() == nothing, "\(progress): only in the picture")
+            session.setCRTEnabled(false)
+            #expect(session.mirror.progress == nil, "Nothing to follow then")
+            let native = try captured()
+            #expect(shown.count == native.count && zip(shown, native).allSatisfy { abs(Int($0) - Int($1)) < 3 }, "\(progress): as SwiftTerm draws it")
+            session.setCRTEnabled(true)
+        }
+        // The picture is at rest, and nothing but the report wakes it.
+        try await Task.sleep(for: .milliseconds(500))
+        let image = session.mirror.image
+        report("3")
+        var places: Set<CGFloat> = []
+        #expect(try await waitUntil {
+            if let progress = session.mirror.progress { places.insert(progress.start) }
+            return places.count > 20 && places.max()! - places.min()! > 0.5
+        }, "The bar moves: \(places.count)")
+        #expect(session.mirror.image === image, "without a new capture")
+        let moving = try picture()
+        #expect(stride(from: 0, to: moving.count, by: 3).allSatisfy { moving[$0..<$0 + 3].contains { $0 > 20 } }, "along the whole width")
+        let start = session.mirror.progress?.start
+        for _ in 0..<5 { usleep(9000); report("3") }
+        #expect(session.mirror.progress?.start == start, "Only the display's clock looks where it is")
+        // It goes by itself when a program says nothing more for 15 seconds, also
+        // while there is no picture.
+        let line = view.subviews.first { "\(type(of: $0))" == "TerminalProgressBarView" }
+        line?.isHidden = true
+        #expect(try session.mirror.progress == nil && picture() == nothing)
+        report("1;50")
+        session.mirror.stop()
+        line?.isHidden = true
+        session.mirror.start(view: view)
+        #expect(session.mirror.progress == nil)
+    }
+
+    @Test func scrollingUpLeavesNoCursorOverTheHistory() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        window.contentView = view
+        window.orderFrontRegardless()
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        /// The screen row that the picture's cursor is on.
+        func row() -> CGFloat? { session.mirror.caret.map { $0.rect.minY / view.rowHeight } }
+        let last = CGFloat(view.getTerminal().rows - 1)
+        view.feed(text: (0..<100).map { "line \($0)\r\n" }.joined() + "typing")
+        #expect(try await waitUntil { row() == last })
+        view.scroll(toPosition: 0)
+        #expect(try await waitUntil { row() == nil }, "Its line is out of sight")
+        // Programs hide and show the cursor each time they draw.
+        view.feed(text: "\u{1B}[?2026h\u{1B}[?25l\u{1B}[?25h")
+        #expect(row() == nil)
+        view.feed(text: "x\u{1B}[?2026l")
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(row() == nil)
+        view.scroll(toPosition: 1)
+        #expect(try await waitUntil { row() == last })
+        // Just out of sight, and then moved back in sight in one go.
+        view.scrollUp(lines: 2)
+        #expect(try await waitUntil { row() == nil })
+        view.feed(text: "\u{1B}[?2026h\u{1B}[?25l\u{1B}[1;1H\u{1B}[?25h")
+        #expect(row() == nil, "Nothing of this shows yet")
+        view.feed(text: "\u{1B}[?2026l")
+        session.mirror.refresh()
+        #expect(row() == nil, "SwiftTerm's own cursor is still behind")
+        #expect(try await waitUntil { row() == 2 })
+        view.scroll(toPosition: 1)
+        #expect(try await waitUntil { row() == 0 })
+        // Scrolling away is not the program's doing, so it does not wait.
+        view.feed(text: "\u{1B}[99;1H")
+        #expect(try await waitUntil { row() == last })
+        view.feed(text: "\u{1B}[?2026h")
+        view.scroll(toPosition: 0)
+        session.mirror.refresh()
+        #expect(row() == nil)
+        view.feed(text: "\u{1B}[?2026l")
+        view.scroll(toPosition: 1)
+        // Two lines up, the cursor's line is still in sight, two rows lower.
+        view.feed(text: "\u{1B}[5;3H")
+        #expect(try await waitUntil { row() == 4 })
+        view.scrollUp(lines: 2)
+        #expect(try await waitUntil { row() == 6 })
+    }
+
+    @Test func aMacThatPrefersAStillCursorGetsOneInBothRenderingModes() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        window.contentView = view
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        func focus() {
+            // The app's own window can take the focus while it opens.
+            guard !view.hasFocus else { return }
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(view)
+            view.hasFocus = true
+            session.mirror.updateCaret(from: view)
+        }
+        /// SwiftTerm draws this one itself while the CRT effect is off.
+        func nativeCursorBlinks() -> Bool {
+            view.subviews.contains { $0.frame == view.caretFrame && $0.layer?.animationKeys()?.isEmpty == false }
+        }
+        view.prefersStillCursor = false
+        view.feed(text: "a界\u{8}\u{8}")
+        let cell = view.getOptimalFrameSize().width / CGFloat(view.getTerminal().cols)
+        #expect(try await waitUntil {
+            focus()
+            return view.caretFrame.width > cell * 1.5 && nativeCursorBlinks() && session.mirror.caret?.on == false
+        }, "Both blink over a wide character")
+        let wide = view.caretFrame
+        view.prefersStillCursor = true
+        #expect(session.mirror.caret?.on == true && session.mirror.caret?.blinks == false && !nativeCursorBlinks())
+        #expect(try await waitUntil { view.caretFrame == wide && session.mirror.caret?.rect.width == wide.width }, "It stays wide")
+        for request in ["1", "3", "5"] {
+            view.feed(text: "\u{1B}[\(request) q")
+            focus()
+            #expect(!view.cursorBlinks && !nativeCursorBlinks())
+        }
+        view.prefersStillCursor = false
+        focus()
+        #expect(view.cursorStyle == .blinkBar && view.cursorBlinks && nativeCursorBlinks(), "The program's own choice comes back")
+        view.dataReceived(slice: Array("\u{1B}[?1000h".utf8)[...])
+        view.selection.setSelection(start: Position(col: 0, row: 0), end: Position(col: 1, row: 0))
+        view.prefersStillCursor = true
+        #expect(view.selection.active && view.allowMouseReporting)
+        // The Mac's setting changed: read it again.
+        let preferred = AccessibilitySettings.prefersNonBlinkingTextInsertionIndicator
+        view.prefersStillCursor = !preferred
+        NotificationCenter.default.post(name: AccessibilitySettings.prefersNonBlinkingTextInsertionIndicatorDidChangeNotification, object: nil)
+        #expect(view.prefersStillCursor == preferred)
     }
 
     @Test func nativeModePreservesTerminalAndSelectionAndResumesFreshMirror() async throws {

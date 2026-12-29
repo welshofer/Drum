@@ -60,19 +60,24 @@ struct SoundSettings: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: CodingKey { case boot, bell, keyClick, flyback, hum, mains, flybackPitch }
+    private enum OptionKeys: CodingKey { case enabled, volume }
     init() {}
+    /// Each field falls back alone, so a damaged or unknown value, or a field
+    /// added later, never resets the other sounds.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        boot = try c.decodeIfPresent(SoundOption.self, forKey: .boot) ?? boot
-        bell = try c.decodeIfPresent(SoundOption.self, forKey: .bell) ?? bell
-        keyClick = try c.decodeIfPresent(SoundOption.self, forKey: .keyClick) ?? keyClick
-        flyback = try c.decodeIfPresent(SoundOption.self, forKey: .flyback) ?? flyback
-        hum = try c.decodeIfPresent(SoundOption.self, forKey: .hum) ?? hum
-        mains = try c.decodeIfPresent(Mains.self, forKey: .mains) ?? mains
-        flybackPitch = try c.decodeIfPresent(FlybackPitch.self, forKey: .flybackPitch) ?? flybackPitch
-        for sound in TerminalSound.allCases {
-            let volume = self[sound].volume
-            self[sound].volume = volume.isFinite ? min(1, max(0, volume)) : 0
+        func option(_ key: CodingKeys, _ fallback: SoundOption) -> SoundOption {
+            guard let o = try? c.nestedContainer(keyedBy: OptionKeys.self, forKey: key) else { return fallback }
+            let volume = (try? o.decode(Double.self, forKey: .volume)) ?? fallback.volume
+            return SoundOption(enabled: (try? o.decode(Bool.self, forKey: .enabled)) ?? fallback.enabled,
+                               volume: volume.isFinite ? min(1, max(0, volume)) : 0)
         }
+        boot = option(.boot, boot)
+        bell = option(.bell, bell)
+        keyClick = option(.keyClick, keyClick)
+        flyback = option(.flyback, flyback)
+        hum = option(.hum, hum)
+        mains = (try? c.decode(Mains.self, forKey: .mains)) ?? mains
+        flybackPitch = (try? c.decode(FlybackPitch.self, forKey: .flybackPitch)) ?? flybackPitch
     }
 }

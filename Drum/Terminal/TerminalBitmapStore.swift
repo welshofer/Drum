@@ -22,7 +22,8 @@ final class TerminalBitmapStore {
     func invalidate(_ rect: CGRect? = nil) {
         for i in slots.indices {
             guard !slots[i].redrawAll else { continue }
-            if let rect {
+            // AppKit means everything by an infinite rectangle.
+            if let rect, !rect.isInfinite {
                 Self.add(rect, to: &slots[i].damage)
                 // Bound bookkeeping for highly fragmented output.
                 if slots[i].damage.count <= 16 { continue }
@@ -120,7 +121,7 @@ final class TerminalBitmapStore {
     /// In particular, a narrow scrollbar must not expand a row update to the
     /// entire viewport. Overlapping regions are safe: each is cleared and drawn.
     private static func add(_ rect: CGRect, to regions: inout [CGRect]) {
-        guard !rect.isNull, !rect.isEmpty, !rect.isInfinite else { return }
+        guard !rect.isNull, !rect.isEmpty else { return }
         var merged = rect
         var i = 0
         while i < regions.count {

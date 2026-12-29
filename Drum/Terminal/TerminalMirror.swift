@@ -21,15 +21,27 @@ final class TerminalMirror {
         var blockImage: CGImage?
     }
 
+    /// How far a program is, in parts of the width.
+    struct Progress: Equatable {
+        var start: CGFloat
+        var width: CGFloat
+        var colour: CGColor
+        /// Only behind a bar that goes back and forth, when a program cannot say.
+        var track: CGColor?
+    }
+
     private(set) var image: CGImage?
     private(set) var scale: CGFloat = 1
     private(set) var caret: Caret?
+    private(set) var progress: Progress?
     private(set) var isVisible = false
     private(set) var isLiveResizing = false
     @ObservationIgnored private(set) var isEnabled = true
 
     @ObservationIgnored private weak var view: DrumTerminalView?
     @ObservationIgnored private var dirty = true
+    /// Dirty as well, but a program may first finish what it draws in one go.
+    @ObservationIgnored private var waiting = false
     @ObservationIgnored private(set) var isCapturing = false
     @ObservationIgnored private var clock: TerminalDisplayClock?
     @ObservationIgnored private var windowObserver: TerminalWindowObserver?
@@ -38,6 +50,12 @@ final class TerminalMirror {
     @ObservationIgnored private var scrollerDeadline: CFTimeInterval = 0
     @ObservationIgnored private var nextScrollerRefresh: CFTimeInterval = 0
     @ObservationIgnored private var resizeInterval: OSSignpostIntervalState?
+    /// SwiftTerm shows progress in a thin view on top, which changes, moves and goes
+    /// without a word to the one below. Captures leave it out: each is a whole
+    /// picture, and would show a moving bar where it rests.
+    @ObservationIgnored private weak var progressLine: NSView?
+    @ObservationIgnored private var progressVisibility: NSKeyValueObservation?
+    @ObservationIgnored private var nextProgressUpdate: CFTimeInterval = 0
     private static let signposter = OSSignposter(subsystem: "com.welshofer.Drum", category: "Rendering")
     var lastDrawnRect: CGRect { bitmaps.lastDrawnRect }
 
@@ -48,6 +66,8 @@ final class TerminalMirror {
     func setEnabled(_ enabled: Bool) {
         guard isEnabled != enabled else { return }
         isEnabled = enabled
+        progressLine?.alphaValue = enabled ? 0 : 1
+        updateProgress()
         scrollerDeadline = 0
         if enabled { markDirty() }
         refreshVisibility()
@@ -68,10 +88,10 @@ final class TerminalMirror {
         }
     }
 
-    func markDirty(_ rect: CGRect? = nil) {
+    func markDirty(_ rect: CGRect? = nil, canWait: Bool = false) {
         guard isEnabled, !isCapturing else { return }
         bitmaps.invalidate(rect)
-        dirty = true
+        if canWait { waiting = true } else { dirty = true }
         clock?.setPaused(!isVisible)
     }
 
@@ -84,16 +104,43 @@ final class TerminalMirror {
         markDirty()
     }
 
+    /// Only output changes the line. SwiftTerm hides it by itself, too, when no
+    /// more comes.
+    func updateProgress() {
+        var next: Progress?
+        if isEnabled, let progressLine, !progressLine.isHidden, let layers = progressLine.layer?.sublayers, layers.count == 2,
+           let colour = layers[1].backgroundColor, layers[0].bounds.width > 0 {
+            let (track, bar) = (layers[0], layers[1])
+            // Only the clock asks where a moving one is, however much a program prints.
+            next = Progress(start: track.isHidden ? 0 : progress?.start ?? 0, width: bar.frame.width / track.bounds.width, colour: colour,
+                            track: track.isHidden ? nil : track.backgroundColor)
+        }
+        if progress != next { progress = next }
+        if next?.track != nil, isVisible { clock?.setPaused(false) }
+    }
+
     func updateCaret(from view: DrumTerminalView) {
         guard isEnabled else { return }
         let frame = view.caretFrame
+        let row = view.cursorRow
+        // SwiftTerm moves its own cursor a moment after the buffer, and not at
+        // all while a program draws in one go. It reports when it has.
+        if view.cursorShown, let row,
+           abs(view.bounds.height - frame.maxY - CGFloat(row) * view.rowHeight) > 1 { return }
         var next: Caret?
-        if view.cursorShown, frame.width > 0, frame.height > 0, frame.intersects(view.bounds) {
+        if view.cursorShown, row != nil, frame.width > 0, frame.height > 0, frame.intersects(view.bounds) {
             let flipped = CGRect(x: frame.minX, y: view.bounds.height - frame.maxY,
                                  width: frame.width, height: frame.height)
             let blinking = view.hasFocus && view.cursorBlinks
+            // A moving cursor stays visible: show it now and restart its blink.
+            // Its width alone can change with the character under it.
+            let moved = caret?.rect.origin != flipped.origin
+            if moved {
+                blink?.cancel()
+                blink = nil
+            }
             next = Caret(rect: flipped, style: view.cursorStyle, focused: view.hasFocus,
-                         blinks: view.cursorBlinks, on: blinking ? caret?.on ?? true : true,
+                         blinks: view.cursorBlinks, on: blinking && !moved ? caret?.on ?? true : true,
                          blockImage: blockImage(from: view, frame: frame))
         }
         if caret != next { caret = next }
@@ -126,6 +173,12 @@ final class TerminalMirror {
         setLiveResizing(view.inLiveResize)
         clock = TerminalDisplayClock(window: window, mirror: self)
         windowObserver = TerminalWindowObserver(window: window, mirror: self)
+        progressLine = view.subviews.first { "\(type(of: $0))" == "TerminalProgressBarView" }
+        progressLine?.alphaValue = isEnabled ? 0 : 1
+        progressVisibility = progressLine?.observe(\.isHidden) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.updateProgress() }
+        }
+        updateProgress()
         refreshVisibility()
         markDirty()
     }
@@ -135,6 +188,7 @@ final class TerminalMirror {
         clock?.stop()
         clock = nil
         windowObserver = nil
+        progressVisibility = nil
         blink?.cancel()
         blink = nil
         view = nil
@@ -149,7 +203,7 @@ final class TerminalMirror {
             isVisible = visible
             if visible { markDirty() }
         }
-        clock?.setPaused(!isEnabled || !visible || (!dirty && scrollerDeadline <= CACurrentMediaTime()))
+        clock?.setPaused(!isEnabled || !visible || isIdle(at: CACurrentMediaTime()))
         updateCaret(from: view)
     }
 
@@ -164,12 +218,20 @@ final class TerminalMirror {
         let now = CACurrentMediaTime()
         if scrollerDeadline > now, now >= nextScrollerRefresh {
             for scroller in view.subviews.compactMap({ $0 as? NSScroller }) {
-                markDirty(scroller.frame)
+                markDirty(scroller.frame, canWait: true)
             }
             nextScrollerRefresh = now + 1 / 30
         }
-        if dirty { capture(view) }
-        clock?.setPaused(!dirty && scrollerDeadline <= now)
+        if progress?.track != nil, now >= nextProgressUpdate, let progressLine, let bar = progressLine.layer?.sublayers?.last?.presentation() {
+            progress?.start = bar.frame.minX / progressLine.bounds.width
+            nextProgressUpdate = now + 1 / 30
+        }
+        if dirty || waiting && !view.getTerminal().synchronizedOutputActive { capture(view) }
+        clock?.setPaused(isIdle(at: now))
+    }
+
+    private func isIdle(at now: CFTimeInterval) -> Bool {
+        !dirty && !waiting && scrollerDeadline <= now && progress?.track == nil
     }
 
     private func capture(_ view: DrumTerminalView) {
@@ -185,6 +247,7 @@ final class TerminalMirror {
             self.image = image
             if self.scale != scale { self.scale = scale }
             dirty = false
+            waiting = false
             observer?.captured(start: start, end: CACurrentMediaTime(), drawnArea: bitmaps.lastDrawnArea)
         }
         updateCaret(from: view)

@@ -56,6 +56,35 @@ struct TerminalAudioTests {
         #expect(playback.events.filter { $0.sound == .bell }.count == bells)
     }
 
+    @Test func aBellInTheBackgroundShowsInTheDockUntilDrumIsBack() throws {
+        let suite = "drum.dock.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var bounces = 0
+        var badges: [String?] = []
+        let dock = DockBell(defaults: defaults, bounce: { bounces += 1 }, setBadge: { badges.append($0) })
+        let audio = TerminalAudio(playback: RecordingPlayback(), previewPlayback: RecordingPlayback())
+        audio.bellMissed = dock.show
+        audio.setActive(true)
+        audio.setPoweredOn(true)
+        audio.ringBell()
+        #expect(bounces == 0 && badges.isEmpty, "You are looking at Drum")
+        audio.setActive(false)
+        for _ in 0..<1_000 { audio.ringBell() }
+        #expect(bounces == 1 && badges == ["•"], "A flood of bells is one sign")
+        audio.setActive(true)
+        #expect(bounces == 1 && badges == ["•", nil])
+        audio.setActive(false)
+        audio.ringBell()
+        #expect(bounces == 2 && badges.last == "•", "Each absence counts anew")
+        audio.setActive(true)
+        defaults.set(false, forKey: DockBell.enabledKey)
+        audio.setActive(false)
+        audio.ringBell()
+        audio.setActive(true)
+        #expect(bounces == 2 && badges.last == .some(nil))
+    }
+
     @Test func previewIsFiniteAndDoesNotEnableSounds() async throws {
         let playback = RecordingPlayback()
         let preview = RecordingPlayback()
@@ -145,6 +174,11 @@ struct TerminalAudioTests {
         audio.configure(SoundSettings())
         #expect(audio.previewingSound == nil)
         #expect(preview.live.isEmpty)
+        var settings = SoundSettings()
+        settings.hum.volume = 0
+        audio.configure(settings)
+        audio.preview(.hum)
+        #expect(audio.previewingSound == nil, "Silence must not appear to play")
     }
 
     @Test(arguments: [false, true]) func failedPreviewClearsStateAndPartialPlayback(failDuringPlay: Bool) {
@@ -199,6 +233,17 @@ struct TerminalAudioTests {
         let decoded = try JSONDecoder().decode(SoundSettings.self, from: Data(#"{"hum":{"enabled":true,"volume":5}}"#.utf8))
         #expect(decoded.hum.volume == 1)
         #expect(!decoded.bell.enabled)
+    }
+
+    @Test func oneUnreadableSoundFieldKeepsTheOthers() throws {
+        let json = #"{"bell":{"enabled":true,"volume":0.6},"hum":{"enabled":true},"keyClick":"loud","mains":50,"flybackPitch":99999}"#
+        let sound = try JSONDecoder().decode(SoundSettings.self, from: Data(json.utf8))
+        #expect(sound.bell == SoundOption(enabled: true, volume: 0.6))
+        #expect(sound.hum == SoundOption(enabled: true, volume: 0.2), "A missing volume uses that sound's default")
+        #expect(sound.mains == .hz50)
+        let defaults = SoundSettings()
+        #expect(sound.keyClick == defaults.keyClick && sound.boot == defaults.boot && sound.flyback == defaults.flyback)
+        #expect(sound.flybackPitch == defaults.flybackPitch)
     }
 
     @Test func onlyParsedBELRingsAndOnlyTerminalKeysClick() throws {

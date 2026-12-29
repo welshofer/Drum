@@ -6,4 +6,4 @@ Please don't put credentials, private terminal output, or detailed exploit instr
 
 For a private report, useful details include the affected commit, macOS version, a minimal reproduction, expected behavior, and the observed impact. Use synthetic terminal output and placeholder data.
 
-Drum starts your login shell with your normal filesystem and process access. It is intentionally unsandboxed. Terminal clipboard access is opt-in, clipboard queries are rejected, and non-web links require confirmation. Appearance profiles contain data, not launch commands. Report behavior that bypasses these boundaries.
+Drum starts your login shell with your normal filesystem and process access. It is intentionally unsandboxed. Terminal clipboard access is opt-in, clipboard queries are rejected, control characters other than tab, newline and carriage return are removed from pasted and dropped text, dropped files with control characters in their names are refused, and non-web links require confirmation. Appearance profiles contain data, not launch commands. Report behavior that bypasses these boundaries.

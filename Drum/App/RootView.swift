@@ -10,12 +10,34 @@ struct RootView: View {
             Color.black
             if state.isPoweredOn {
                 CRTStage()
+                    .overlay(alignment: state.terminal.search.isAtBottom ? .bottomTrailing : .topTrailing) {
+                        if state.terminal.search.isPresented { FindBar(search: state.terminal.search).padding(12) }
+                    }
                     .transition(PowerOnTransition.asymmetric(tint: state.crt.phosphor.swiftUIColor,
                                                             reduceMotion: reduceMotion))
             }
         }
+        // Lines wrap to the window's width, and those that no longer fit in the
+        // scrollback are gone. Two columns would erase it all.
+        .frame(minWidth: 480, minHeight: 160)
         .background(Color.black)
+        .background {
+            // ⌘= is ⌘+ without Shift, and a menu item can have only one shortcut.
+            Button("Increase Font Size") { state.zoomFont(by: 1) }
+                .keyboardShortcut("=", modifiers: .command)
+                .hidden()
+                .accessibilityHidden(true)
+        }
         .navigationTitle(state.terminal.title)
+        .navigationSubtitle(state.terminal.subtitle)
+        // SwiftUI asks before it closes the window and before the app quits, but
+        // not while the app is hidden. `AppDelegate` does so then.
+        .dismissalConfirmationDialog(AppDelegate.question.title, shouldPresent: state.terminal.foreground.isBusy) {
+            Button("Quit", role: .destructive) {}
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(AppDelegate.question.message)
+        }
         .task { state.powerOn() }
     }
 }
@@ -79,6 +101,7 @@ struct PictureStage: View {
                         .overlay(alignment: .topLeading) {
                             CaretOverlay(caret: mirror.caret, phosphor: state.crt.phosphor)
                         }
+                        .overlay(alignment: .top) { ProgressOverlay(mirror: mirror) }
                         .overlay {
                             if !mirror.isLiveResizing {
                                 GlowOverlay(session: state.terminal, date: date)

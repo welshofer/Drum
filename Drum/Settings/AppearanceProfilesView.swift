@@ -7,7 +7,9 @@ struct AppearanceProfilesView: View {
     @State private var name = ""
     @State private var importing = false
     @State private var exporting = false
+    @State private var removing: AppearanceProfile?
     @State private var document: AppearanceProfileDocument?
+    @State private var updating: AppearanceProfile?
     @State private var errorMessage: String?
 
     private var selected: AppearanceProfile? { state.appearanceProfiles.first { $0.id == selectedID } }
@@ -30,11 +32,16 @@ struct AppearanceProfilesView: View {
                 HStack {
                     Button("Apply Profile") { if let selected { state.apply(selected) } }
                         .disabled(selected == nil)
-                    Button("Remove", role: .destructive) {
-                        state.removeAppearance(id: selectedID)
-                        selectedID = "factory.amber"
-                    }
-                    .disabled(!state.userProfiles.contains { $0.id == selectedID })
+                    RestoreAppearanceButton()
+                    Button("Remove…", role: .destructive) { removing = selected }
+                        .disabled(!state.userProfiles.contains { $0.id == selectedID })
+                        .confirmationDialog("Remove “\(removing?.name ?? "")”?", isPresented: Binding(
+                            get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { profile in
+                            Button("Remove", role: .destructive) {
+                                state.removeAppearance(id: profile.id)
+                                if selectedID == profile.id { selectedID = "factory.amber" }
+                            }
+                        } message: { _ in Text("You can’t undo this. To keep a copy, export the profile first.") }
                 }
             } header: { Text("Appearance profiles") } footer: {
                 Text("Apply changes the font, colours, and tube effects. The shell keeps running. Changing font size reflows text and clears its selection.")
@@ -42,15 +49,23 @@ struct AppearanceProfilesView: View {
 
             Section {
                 TextField("Name", text: $name)
-                Button("Save Current Appearance") {
-                    perform {
-                        selectedID = try state.saveAppearance(named: name).id
-                        name = ""
+                HStack {
+                    Button("Save Current Appearance") {
+                        perform {
+                            selectedID = try state.saveAppearance(named: name).id
+                            name = ""
+                        }
                     }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Update Selected Profile…") { updating = selected }
+                        .disabled(!state.canUpdateProfile(id: selectedID))
+                        .confirmationDialog("Replace the look saved in “\(updating?.name ?? "")”?", isPresented: Binding(
+                            get: { updating != nil }, set: { if !$0 { updating = nil } }), presenting: updating) { profile in
+                            Button("Replace") { state.updateProfile(id: profile.id) }
+                        } message: { _ in Text("The profile will hold the current look. You can’t undo this.") }
                 }
-                .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } header: { Text("Save a profile") } footer: {
-                Text("Save the current Appearance settings, including your font size. Sound and shell settings stay separate.")
+                Text("Save the current Appearance settings, including your font size, as a new profile or into the saved profile selected above. Sound and shell settings stay separate.")
             }
 
             Section {
@@ -77,7 +92,7 @@ struct AppearanceProfilesView: View {
             }
         }
         .fileExporter(isPresented: $exporting, document: document, contentType: .json,
-                      defaultFilename: "Drum Appearance") { result in
+                      defaultFilename: document?.fileName) { result in
             if case .failure(let error) = result { showError(error) }
         }
         .alert("Profile Could Not Be Saved or Opened", isPresented: Binding(

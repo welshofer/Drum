@@ -8,15 +8,25 @@ import os
 final class DrumTerminalView: AccessibleTerminalView {
     private static let signposter = OSSignposter(subsystem: "com.welshofer.Drum", category: "Rendering")
     weak var session: TerminalSession?
-    var keyClicksEnabled = false {
-        didSet { if keyClicksEnabled != oldValue { updateKeyMonitor() } }
-    }
+    var keyClicksEnabled = false
+    /// Off, Option types the layout's characters. Keys that type nothing act as
+    /// Meta either way: SwiftTerm would otherwise drop ⌥← and ⌥⌫.
+    var optionSendsMeta = true { didSet { optionAsMetaKey = optionSendsMeta } }
+    private var pressedAsMeta: [UInt16: Bool] = [:]
     private var keyMonitor: Any?
+    /// Tests replace these four.
+    var addKeyMonitor: (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any? = NSEvent.addLocalMonitorForEvents
+    var isTakenByMenu: (NSEvent) -> Bool = { NSApp.mainMenu?.performKeyEquivalent(with: $0) == true }
+    var typedWithoutControl: (NSEvent) -> String? = { $0.characters(byApplyingModifiers: $0.modifierFlags.subtracting(.control)) }
+    var hidePointer: () -> Void = { NSCursor.setHiddenUntilMouseMoves(true) }
     weak var soundEvents: (any TerminalSoundEvents)?
     weak var timingObserver: (any TerminalTimingObserver)?
     private(set) var cursorShown = true
     private(set) var cursorStyle: CursorStyle = .blinkBlock
     var pointerMap: TerminalPointerMap?
+    /// Whether the program hears from the terminal.
+    var passesOnReplies = true
+    var toldFocus: Bool?
 
     /// SwiftTerm's press, drag, hover, wheel and stationary modifier-hover
     /// paths all convert a window point here. View-to-view geometry and rect
@@ -30,6 +40,7 @@ final class DrumTerminalView: AccessibleTerminalView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         updateKeyMonitor()
+        defer { followFocus() }
         guard let window else {
             session?.mirror.stop()
             return
@@ -42,6 +53,7 @@ final class DrumTerminalView: AccessibleTerminalView {
     // Payload-free markers let Instruments correlate input, PTY echo, capture,
     // and presentation without logging anything typed into the shell.
     override func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
+        guard passesOnReplies, let data = corrected(data) else { return }
         Self.signposter.emitEvent("Terminal input")
         super.send(source: source, data: data)
     }
@@ -52,6 +64,7 @@ final class DrumTerminalView: AccessibleTerminalView {
         let start = observer == nil ? 0 : CACurrentMediaTime()
         super.dataReceived(slice: slice)
         observer?.receivedOutput(start: start, end: CACurrentMediaTime())
+        session?.noteOutput()
     }
 
     /// Use SwiftTerm's parsed BEL event: an OSC terminator is not a bell.
@@ -60,21 +73,30 @@ final class DrumTerminalView: AccessibleTerminalView {
     }
 
     /// SwiftTerm's keyDown is not open. A local monitor observes, but never
-    /// consumes or changes, physical key events. It is absent while disabled.
+    /// consumes or changes, physical key events.
     private func updateKeyMonitor() {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
-        guard keyClicksEnabled, window != nil else { return }
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            self?.noteKeyDown(event)
+        guard window != nil else { return }
+        keyMonitor = addKeyMonitor([.keyDown, .keyUp]) { [weak self] event in
+            self?.applyOptionSetting(to: event)
+            if event.type == .keyDown { self?.noteKeyDown(event) }
             return event
         }
     }
 
-    func noteKeyDown(_ event: NSEvent) {
-        guard keyClicksEnabled, let window, event.window === window,
-              window.firstResponder === self, !event.modifierFlags.contains(.command) else { return }
-        soundEvents?.clickKey()
+    /// SwiftTerm has one flag for all keys, and a hidden shortcut that flips
+    /// it. Set it for each key. A release follows its press, whatever else has
+    /// changed in between.
+    private func applyOptionSetting(to event: NSEvent) {
+        guard let window, event.window === window, window.firstResponder === self else { return }
+        guard event.type == .keyDown else {
+            return optionAsMetaKey = pressedAsMeta.removeValue(forKey: event.keyCode) ?? optionSendsMeta
+        }
+        let kind = event.charactersIgnoringModifiers?.unicodeScalars.first?.properties.generalCategory
+        let typesNothing = kind == .control || kind == .privateUse || event.modifierFlags.contains(.control)
+        optionAsMetaKey = optionSendsMeta || typesNothing && !hasMarkedText()
+        if !event.isARepeat { pressedAsMeta[event.keyCode] = optionAsMetaKey }
     }
 
     isolated deinit {
@@ -82,17 +104,15 @@ final class DrumTerminalView: AccessibleTerminalView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func paste(_ sender: Any) { paste(from: .general) }
     override func requestOpenLink(source: SwiftTerm.TerminalView, link: String, params: [String: String]) {
         TerminalLinkPolicy.activate(link)
     }
 
-    override var needsDisplay: Bool {
-        didSet { if needsDisplay { session?.mirror.markDirty() } }
-    }
-
+    /// AppKit also calls this for `needsDisplay = true`.
     override func setNeedsDisplay(_ invalidRect: NSRect) {
         super.setNeedsDisplay(invalidRect)
-        session?.mirror.markDirty(invalidRect)
+        session?.mirror.markDirty(invalidRect, canWait: keeper.isWriting)
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
@@ -174,19 +194,5 @@ final class DrumTerminalView: AccessibleTerminalView {
         super.cursorStyleChanged(source: source, newStyle: newStyle)
         cursorStyle = newStyle
         session?.mirror.updateCaret(from: self)
-    }
-
-    var cursorBlinks: Bool {
-        switch cursorStyle {
-        case .blinkBlock, .blinkUnderline, .blinkBar: true
-        default: false
-        }
-    }
-
-    /// Height of one text row in points, derived from public API only.
-    var rowHeight: CGFloat {
-        let rows = getTerminal().rows
-        guard rows > 0 else { return 0 }
-        return getOptimalFrameSize().height / CGFloat(rows)
     }
 }

@@ -15,3 +15,30 @@ extension SwiftTerm.TerminalView {
         needsDisplay = true
     }
 }
+
+extension DrumTerminalView {
+    var cursorBlinks: Bool {
+        switch cursorStyle {
+        case .blinkBlock, .blinkUnderline, .blinkBar: !prefersStillCursor
+        default: false
+        }
+    }
+
+    /// The cursor's row in the view, or nil once scrolling up has moved it out of
+    /// sight. SwiftTerm leaves the cursor's frame where it was then.
+    var cursorRow: Int? {
+        let terminal = getTerminal()
+        let end = terminal.buffer.yDisp + terminal.rows
+        // Each line below the view pushes the cursor down by one row.
+        var row = terminal.buffer.y
+        while row < terminal.rows, terminal.bufferLine(atRow: end + row - terminal.buffer.y) != nil { row += 1 }
+        return row < terminal.rows ? row : nil
+    }
+
+    /// Height of one text row in points, derived from public API only.
+    var rowHeight: CGFloat {
+        let rows = getTerminal().rows
+        guard rows > 0 else { return 0 }
+        return getOptimalFrameSize().height / CGFloat(rows)
+    }
+}

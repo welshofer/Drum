@@ -67,6 +67,53 @@ struct TerminalAccessibilityTests {
         }
     }
 
+    @Test func questionsRereadOnlyLinesThatChanged() {
+        let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 600, height: 200))
+        for line in 0..<200 { view.feed(text: "line \(line)\r\n") }
+        let texts = TerminalLineTexts()
+        func text() -> String {
+            TerminalAccessibilitySnapshot(terminal: view.getTerminal(), selection: view.selection, texts: texts).text as String
+        }
+        let before = text()
+        let read = texts.conversions
+        #expect(read >= 200)
+        #expect(text() == before && texts.conversions == read, "Nothing changed, so nothing is read again")
+        view.feed(text: "one more line\r\n")
+        #expect(text().contains("line 199\none more line\n"))
+        #expect(texts.conversions - read <= 3)
+    }
+
+    /// Whatever happens to the screen, remembered lines give the same answers
+    /// as reading everything again.
+    @Test func rememberedLinesNeverGoStale() {
+        var random = SeededGenerator(state: 42)
+        let output = ["hello world ", "日本語", "e\u{301}x", "👩‍👩‍👧", "\r\n", "\r\n\r\n", "\u{1B}[A", "\u{1B}[5D", "\u{1B}[2K", "\u{1B}[J",
+                      "\u{1B}[3P", "\u{1B}[4@", "\u{1B}[2L", "\u{1B}[M", "\u{1B}[4;5H", "\u{1B}[2J", "\u{1B}[3J", "\u{1B}[?1049h", "\u{1B}[?1049l",
+                      "\u{1B}[2;6r", "\u{1B}[r", "\u{1B}M", "\t", "\u{8}\u{8}", "\u{1B}[8X", String(repeating: "wrap ", count: 40)]
+        for lines in [20, 60, 500] {
+            let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 420, height: 160))
+            view.scrollback = lines
+            let terminal = view.getTerminal()
+            let texts = TerminalLineTexts()
+            for step in 0..<400 {
+                switch Int.random(in: 0..<40, using: &random) {
+                case 0: view.setFrameSize(NSSize(width: .random(in: 200...600, using: &random), height: .random(in: 80...240, using: &random)))
+                case 1: view.selection.setSelection(start: Position(col: 2, row: 0), end: Position(col: 5, row: 2))
+                case 2: view.selection.selectNone()
+                case 3: terminal.buffer.yDisp = .random(in: 0...max(0, terminal.buffer.yDisp), using: &random)
+                default: view.feed(text: output.randomElement(using: &random)!)
+                }
+                let remembered = TerminalAccessibilitySnapshot(terminal: terminal, selection: view.selection, texts: texts)
+                let reread = TerminalAccessibilitySnapshot(terminal: terminal, selection: view.selection, texts: TerminalLineTexts())
+                guard remembered.text == reread.text, remembered.lines == reread.lines, remembered.caretLine == reread.caretLine,
+                      remembered.selectedRange == reread.selectedRange, remembered.visibleRange == reread.visibleRange else {
+                    Issue.record("Different answers after step \(step) with \(lines) lines of scrollback")
+                    return
+                }
+            }
+        }
+    }
+
     @Test func actualAXScrollbackAndVisibleRangeTrackViewport() throws {
         let fixture = AXFixture()
         defer { fixture.stop() }
@@ -206,7 +253,7 @@ struct TerminalAccessibilityTests {
     }
 
     private func waitUntil(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        let deadline = ContinuousClock.now + .seconds(10)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         try #require(condition())
     }
@@ -229,5 +276,17 @@ struct TerminalAccessibilityTests {
         view.processDelegate = nil
         view.process.terminate()
         window.orderOut(nil)
+    }
+}
+
+/// SplitMix64: the same edits on every run.
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }

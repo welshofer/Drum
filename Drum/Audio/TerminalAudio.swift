@@ -19,6 +19,9 @@ final class TerminalAudio: TerminalSoundEvents {
     @ObservationIgnored private var poweredOn = false
     @ObservationIgnored private var active = false
     @ObservationIgnored private var pendingBoot = false
+    /// Called with true when a bell rings while Drum is inactive, and with
+    /// false once Drum is active again.
+    @ObservationIgnored var bellMissed: (Bool) -> Void = { _ in }
 
     init(playback: any SoundPlayback = NativeSoundPlayback(),
          previewPlayback: any SoundPlayback = NativeSoundPlayback()) {
@@ -36,7 +39,7 @@ final class TerminalAudio: TerminalSoundEvents {
     func setActive(_ active: Bool) {
         guard self.active != active else { return }
         self.active = active
-        if !active { stopPreview() }
+        if active { bellMissed(false) } else { stopPreview() }
         reconcile()
     }
 
@@ -48,7 +51,10 @@ final class TerminalAudio: TerminalSoundEvents {
         reconcile()
     }
 
-    func ringBell() { playEvent(.bell) }
+    func ringBell() {
+        playEvent(.bell)
+        if !active { bellMissed(true) }
+    }
     func clickKey() { playEvent(.keyClick) }
 
     private func playEvent(_ sound: TerminalSound) {
@@ -81,7 +87,7 @@ final class TerminalAudio: TerminalSoundEvents {
 
     /// Previews do not enable a preference or leave an ambient loop running.
     func preview(_ sound: TerminalSound) {
-        guard active else { return }
+        guard active, settings.gain(for: sound) > 0 else { return }
         stopPreview()
         do {
             try previewPlayback.prepare(sound, settings: settings)
