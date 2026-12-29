@@ -103,15 +103,20 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     }
 
     /// SwiftTerm clears the selection at every output while it may report the
-    /// mouse. Allow that only while a program reads the mouse, so that text can
-    /// be selected and copied under one that keeps printing.
+    /// mouse. It has none to report in here, so text can be selected and copied
+    /// under a program that keeps printing, whether it reads the mouse or not.
     override func dataReceived(slice: ArraySlice<UInt8>) {
+        allowMouseReporting = false
+        keeper.duringOutput { super.dataReceived(slice: slice) }
         allowMouseReporting = getTerminal().mouseMode != .off
-        keeper.duringOutput {
-            super.dataReceived(slice: slice)
-            allowMouseReporting = getTerminal().mouseMode != .off
-            if allowMouseReporting { selection.selectNone() }
-        }
+    }
+
+    /// A click ends the selection, also if it is for the program. With Shift it
+    /// is for Drum, unless the program claims that as well.
+    override func mouseDown(with event: NSEvent) {
+        let terminal = getTerminal()
+        if terminal.mouseMode != .off, terminal.mouseShiftCapture || !event.modifierFlags.contains(.shift) { selection.selectNone() }
+        super.mouseDown(with: event)
     }
 
     /// A message of Drum's own. It is output as well, as far as a selection goes.

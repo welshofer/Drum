@@ -596,18 +596,53 @@ struct TerminalSessionTests {
         try select()
         view.feed(text: "\u{1B}[?1049l")
         #expect(!view.selection.active)
-        // A program that reads the mouse makes its own selections.
-        output("keep this\r\n")
-        try select()
-        output("\u{1B}[?1002hdrawing\r\n")
-        #expect(view.allowMouseReporting && !view.selection.active)
-        try select()
-        output("x")
-        #expect(!view.selection.active)
-        output("\u{1B}[?1002l\r\nkeep this\r\n")
-        try select()
-        output("x")
-        #expect(view.selection.active)
+    }
+
+    /// Without Shift the mouse belongs to a program that asks for it.
+    @Test func textSelectedWithShiftOutlastsOutputOfAProgramThatReadsTheMouse() throws {
+        let session = TerminalSession { _, _ in }
+        let view = session.view
+        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        let input = SentKeys()
+        view.terminalDelegate = input
+        defer { session.shutdown(); window.contentView = nil; window.close() }
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        let cell = NSSize(width: view.getOptimalFrameSize().width / CGFloat(view.getTerminal().cols), height: view.rowHeight)
+        func mouse(_ type: NSEvent.EventType, column: Int, with modifiers: NSEvent.ModifierFlags = []) throws {
+            let point = NSPoint(x: (CGFloat(column) + 0.5) * cell.width, y: view.bounds.height - cell.height / 2)
+            let event = try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: modifiers, timestamp: 0,
+                                                        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+            switch type {
+            case .leftMouseDown: view.mouseDown(with: event)
+            case .leftMouseDragged: view.mouseDragged(with: event)
+            default: view.mouseUp(with: event)
+            }
+        }
+        func drag(with modifiers: NSEvent.ModifierFlags) throws {
+            try mouse(.leftMouseDown, column: 0, with: modifiers)
+            for column in 0...4 { try mouse(.leftMouseDragged, column: column, with: modifiers) }
+            try mouse(.leftMouseUp, column: 4, with: modifiers)
+        }
+        output("\u{1B}[2J\u{1B}[Hkeep this\r\n\u{1B}[?1002h\u{1B}[?1006h")
+        try drag(with: .shift)
+        output("drawing\r\nand drawing")
+        #expect(view.keeper.text?.hasPrefix("keep") == true)
+        try mouse(.leftMouseDown, column: 8, with: .shift)
+        #expect(view.keeper.text?.hasPrefix("keep thi") == true, "Shift extends it")
+        #expect(input.bytes.isEmpty)
+        try mouse(.leftMouseDown, column: 6)
+        #expect(!view.selection.active && input.text == "\u{1B}[<0;7;1M", "The program gets this click, and the selection is over")
+        output("more")
+        input.bytes = []
+        try drag(with: [])
+        #expect(!view.selection.active && input.text == "\u{1B}[<0;1;1M" + (1...5).map { "\u{1B}[<32;\($0);1M" }.joined() + "\u{1B}[<0;5;1m")
+        output("\u{1B}[>1s")
+        view.selectAll()
+        input.bytes = []
+        try drag(with: .shift)
+        #expect(!view.selection.active && input.text.hasPrefix("\u{1B}[<4;1;1M"), "It wants Shift for itself")
     }
 
     @Test func copyTakesWhatWasSelectedAndNotWhatReplacedIt() async throws {
@@ -768,6 +803,38 @@ struct TerminalSessionTests {
         view.dataReceived(slice: Array("\rworking".utf8)[...])
         try drag(.leftMouseDragged, toRow: 1, column: 3)
         #expect(view.selection.getSelectedText() == "one\ntwo")
+    }
+
+    /// Between the halves of a picture, a line can hold what never shows.
+    @Test func copyTakesNothingHalfDrawn() async throws {
+        let session = TerminalSession { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        view.keeper.isMouseDown = { true }
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        func canCopy(_ text: String?) -> Bool { view.keeper.text == text && view.keeper.hasText == (text != nil) }
+        func drag(to column: Int) { view.selection.dragExtend(bufferPosition: Position(col: column, row: 0)) }
+        output("12345")
+        view.selection.startSelection(row: 0, col: 0)
+        drag(to: 4)
+        output("\u{1B}[?2026h\r67")
+        #expect(canCopy("1234"), "Known from before")
+        drag(to: 5)
+        #expect(canCopy(nil))
+        output("8")
+        #expect(canCopy(nil))
+        output("90\u{1B}[?2026l")
+        #expect(canCopy(nil), "Nobody has selected this")
+        try await wait { !view.selection.active }
+        // A picture that leaves the line alone makes no difference.
+        view.selection.startSelection(row: 0, col: 0)
+        drag(to: 4)
+        output("\u{1B}[?2026h\r\nother")
+        drag(to: 5)
+        output("text\u{1B}[?2026l")
+        #expect(canCopy("67890"))
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(view.selection.active && canCopy("67890"))
     }
 
     @Test func scrollbackLengthAppliesAtOnceAndIsRemembered() throws {

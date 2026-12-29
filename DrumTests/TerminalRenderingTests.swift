@@ -442,22 +442,17 @@ struct TerminalRenderingTests {
         #expect(try await pixels(picture()) != pixels(plain))
         view.selection.selectNone()
         #expect(try await pixels(picture()) == pixels(plain))
-        // A program that reads the mouse ends the selection with its output.
-        // The scroll bar fades out at the same time, and has to wait as well.
+        // Output ends the selection when it opens another screen. The scroll bar
+        // fades out at the same time, and has to wait as well.
         view.selectAll()
         session.mirror.noteScrollActivity()
         session.mirror.refresh()
         let selected = session.mirror.image
-        output("\u{1B}[?1000h\u{1B}[?2026h\u{1B}[2J")
+        output("\u{1B}[?2026h\u{1B}[?1049h")
         #expect(!view.selection.active)
         try await Task.sleep(for: .milliseconds(100))
         #expect(session.mirror.image === selected || !view.getTerminal().synchronizedOutputActive, "It is still drawing")
-        output("\rtext\u{1B}[?2026l")
-        #expect(try await pixels(picture()) == pixels(plain))
-        // Nothing else has to change for that.
-        view.selectAll()
-        _ = try await picture()
-        output("\u{1B}[?1000h")
+        output("\u{1B}[?1049l\u{1B}[?2026l")
         #expect(try await pixels(picture()) == pixels(plain))
         // SwiftTerm draws what comes back for a typed key before the output ends.
         view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))

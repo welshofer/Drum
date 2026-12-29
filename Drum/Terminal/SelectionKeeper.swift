@@ -14,6 +14,8 @@ import SwiftTerm
         let onScreen: [String]
         /// All of it, if all of it was on the screen.
         let text: String?
+        /// A program was in the middle of a picture, so this may never have shown.
+        let isHalfDrawn: Bool
     }
 
     private unowned let terminal: Terminal
@@ -37,7 +39,7 @@ import SwiftTerm
     var text: String? {
         guard selection.active else { return nil }
         if let text = selected?.text { return text }
-        return isOverwritten ? nil : selection.getSelectedText()
+        return isUncertain || isOverwritten ? nil : selection.getSelectedText()
     }
 
     /// Whether there is something to copy, which a line break alone is not.
@@ -45,7 +47,7 @@ import SwiftTerm
     var hasText: Bool {
         guard selection.active else { return false }
         if let text = selected?.text { return text.contains { !$0.isNewline } }
-        if isOverwritten { return false }
+        if isUncertain || isOverwritten { return false }
         let (first, last) = range
         return (first.row...last.row).contains { row in
             !terminal.getText(start: row == first.row ? first : Position(col: 0, row: row),
@@ -105,9 +107,14 @@ import SwiftTerm
         let (first, last) = range
         // A row is on the screen if there is none a whole screen further down.
         let rows = (first.row...last.row).suffix(terminal.rows).filter { terminal.bufferLine(atRow: $0 + terminal.rows) == nil }.count
+        let isHalfDrawn = terminal.synchronizedOutputActive
         selected = Selected(ends: endLines, columns: [first.col, last.col], onScreen: lastLines(rows),
-                            text: rows > last.row - first.row ? selection.getSelectedText() : nil)
+                            text: !isHalfDrawn && rows > last.row - first.row ? selection.getSelectedText() : nil, isHalfDrawn: isHalfDrawn)
     }
+
+    /// Whether the lines can hold something now that never shows, with nothing
+    /// known from before.
+    private var isUncertain: Bool { terminal.synchronizedOutputActive && selected?.isHalfDrawn != false }
 
     private var isInItsPlace: Bool {
         guard let selected else { return false }
