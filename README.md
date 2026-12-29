@@ -83,6 +83,8 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 | --- | --- |
 | ⌘+ / ⌘− | Increase / decrease font size |
 | ⌘0 | Reset the selected font to its recommended size |
+| ⌘← / ⌘→ | Go to the start / end of the line you are typing |
+| ⌘⌫ | Delete the line up to the cursor, or all of it in zsh |
 | ⌘K | Clear the history and the screen above the line you are typing |
 | ⌘F | Find text in the terminal and its scrollback, latest match first |
 | ⌘G / ⌘⇧G | Next / previous match |

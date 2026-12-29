@@ -77,6 +77,25 @@ final class TerminalKeyTests {
         #expect(sent.text == "\u{1B}\(key)", "Meta")
     }
 
+    @Test func commandMovesAndDeletesByLine() throws {
+        let (left, right, delete) = ("\u{F702}", "\u{F703}", "\u{7F}")
+        func texts() throws -> [String] {
+            try [left, right, delete].map { try press($0, typing: $0, with: .command) ? sent.text : "not taken" }
+        }
+        session.view.feed(text: "text")
+        session.view.selectAll()
+        #expect(try texts() == ["\u{1}", "\u{5}", "\u{15}"])
+        #expect(!session.view.selection.active, "As with any other key")
+        session.view.feed(text: "\u{1B}[?1049h")
+        #expect(try texts() == ["\u{1B}[H", "\u{1B}[F", "\u{15}"], "Full-screen programs may use ⌃A for something else")
+        session.view.feed(text: "\u{1B}[?1h")
+        #expect(try texts() == ["\u{1B}OH", "\u{1B}OF", "\u{15}"])
+        #expect(try !press(left, typing: left, with: [.command, .shift]))
+        session.view.feed(text: "\u{1B}[>3u")
+        #expect(try !press(left, typing: left, keyCode: 123, with: [.command, .function, .numericPad]))
+        #expect(sent.text == "\u{1B}[1;9D", "Kitty's protocol has a name for ⌘")
+    }
+
     /// Enter there types the same character as ⌃C.
     @Test func controlLeavesTheKeypadAlone() throws {
         for (key, code) in [("\u{3}", UInt16(76)), ("/", 75), ("-", 78)] {
