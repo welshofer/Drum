@@ -1,4 +1,5 @@
 import AppKit
+import SwiftTerm
 import Testing
 @testable import Drum
 
@@ -52,9 +53,48 @@ struct MainWindowTests {
         #expect(help.action != #selector(NSApplication.showHelp(_:)) && help.keyEquivalent == "?")
     }
 
+    @Test func theViewMenuScrolls() async throws {
+        let view = try await mainWindow().1.view
+        let rows = view.getTerminal().rows
+        // The shell gets none of this, not even if it has started a full-screen program.
+        let recorder = SilentDelegate()
+        let (shell, scrollback) = (view.terminalDelegate, view.scrollback)
+        view.terminalDelegate = recorder
+        defer { (view.terminalDelegate, view.scrollback) = (shell, scrollback) }
+        view.feed(text: "\u{1B}c")
+        view.scrollback = rows * 3
+        view.feed(text: String(repeating: "line\r\n", count: rows * 4))
+        // Someone can have given other shortcuts to the items.
+        let usesOwnShortcuts = NSMenuItem.usesUserKeyEquivalents
+        NSMenuItem.usesUserKeyEquivalents = false
+        defer { NSMenuItem.usesUserKeyEquivalents = usesOwnShortcuts }
+        /// Says how many rows are above the picture then.
+        func choose(_ title: String, _ key: NSEvent.SpecialKey) throws -> Int {
+            let menu = try #require(NSApp.mainMenu?.items.compactMap(\.submenu).first { $0.item(withTitle: title) != nil })
+            let index = menu.indexOfItem(withTitle: title)
+            #expect(menu.items[index].keyEquivalent == String(key.unicodeScalar) && menu.items[index].keyEquivalentModifierMask.contains(.command))
+            menu.performActionForItem(at: index)
+            return view.getTerminal().getTopVisibleRow()
+        }
+        #expect(try choose("Scroll to Top", .home) == 0)
+        #expect(try choose("Page Down", .pageDown) == rows)
+        #expect(try choose("Scroll to Bottom", .end) == rows * 3)
+        #expect(try choose("Page Up", .pageUp) == rows * 2)
+        #expect(try choose("Scroll to Bottom", .end) == rows * 3)
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + .seconds(10)
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         return condition()
     }
+}
+
+@MainActor private final class SilentDelegate: NSObject, @MainActor TerminalViewDelegate {
+    func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {}
+    func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {}
+    func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
+    func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
+    func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
 }

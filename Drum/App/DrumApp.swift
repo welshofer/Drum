@@ -36,6 +36,7 @@ struct DrumApp: App {
                     .keyboardShortcut("k", modifiers: .command)
             }
             CommandGroup(after: .toolbar) {
+                let view = delegate.state.terminal.view
                 Button("Increase Font Size") { delegate.state.zoomFont(by: 1) }
                     .keyboardShortcut("+", modifiers: .command)
                     .disabled(delegate.state.fontSize >= 48)
@@ -44,6 +45,15 @@ struct DrumApp: App {
                     .disabled(delegate.state.fontSize <= 8)
                 Button("Reset Font Size") { delegate.state.resetFontZoom() }
                     .keyboardShortcut("0", modifiers: .command)
+                Divider()
+                Button("Scroll to Top") { view.scroll(toPosition: 0) }
+                    .keyboardShortcut(.home, modifiers: .command)
+                Button("Scroll to Bottom") { view.scroll(toPosition: 1) }
+                    .keyboardShortcut(.end, modifiers: .command)
+                Button("Page Up") { view.pageUp() }
+                    .keyboardShortcut(.pageUp, modifiers: .command)
+                Button("Page Down") { view.pageDown() }
+                    .keyboardShortcut(.pageDown, modifiers: .command)
             }
             CommandGroup(replacing: .help) {
                 Link("Drum Help", destination: URL(string: "https://github.com/welshofer/Drum#using-drum")!)

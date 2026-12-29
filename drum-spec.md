@@ -61,6 +61,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Scrollback:** 500 lines by default. The Terminal settings offer up to 10,000; a change persists and applies to the running terminal at once, or as soon as a full-screen program gives the normal screen back. A shorter length drops the oldest lines and ends the selection.
 
+**Scrolling:** View → Scroll to Top and Scroll to Bottom (⌘Home, ⌘End), Page Up and Page Down (⌘Page Up, ⌘Page Down) move through the scrollback, also while a program takes the plain keys. A full-screen program has no scrollback, so there the last two send it its own page keys.
+
 **Smallest window:** 480 × 160 points, 40 columns by 5 rows at the default font size. A narrower window would wrap the history until it no longer fits in the scrollback.
 
 **Bell in the background:** the Dock icon bounces once and keeps a badge until Drum is active again. The Terminal settings can turn this off.

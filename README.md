@@ -88,10 +88,14 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 | ⌘← / ⌘→ | Go to the start / end of the line you are typing |
 | ⌘⌫ | Delete the line up to the cursor, or all of it in zsh |
 | ⌘K | Clear the history and the screen above the line you are typing |
+| ⌘Home / ⌘End | Scroll to the start / end of the history |
+| ⌘Page Up / ⌘Page Down | Scroll by a page |
 | ⌘F | Find text in the terminal and its scrollback, latest match first |
 | ⌘G / ⌘⇧G | Next / previous match |
 | ⌘R | Power cycle the picture while the shell keeps running |
 | ⌘⇧R | Retry a failed shell launch, when available |
+
+On a laptop, fn with an arrow key makes Home (←), End (→), Page Up (↑) and Page Down (↓).
 
 Drop files on the terminal to insert their paths, ready to use as arguments.
 
