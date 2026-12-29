@@ -49,6 +49,7 @@
 		7C837ACB447D00F1E88E6E99 /* TerminalWaitStatusTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1747C39D59B261C0000920A6 /* TerminalWaitStatusTests.swift */; };
 		7D7FA10D35648AF2DA5A9082 /* AppearanceProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7C9E7AC853E40D7E1680BC9 /* AppearanceProfile.swift */; };
 		7DDBF9D6F211FE26C0A9B6EB /* TerminalView+Appearance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BAC71681E2F48662EC68EA4 /* TerminalView+Appearance.swift */; };
+		7E3B8CDC33CF6659FDF06D01 /* DrumTerminalView+Keys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5EDE93C1C64DA11B6930A520 /* DrumTerminalView+Keys.swift */; };
 		7ED6540BC861C332F48DF267 /* CREDITS.md in Resources */ = {isa = PBXBuildFile; fileRef = 2D15A83CF04497E7C494F5A9 /* CREDITS.md */; };
 		82DBD2066DCB5D6CD4C44C2E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F44209C7A12A5E2F6F974DE /* RootView.swift */; };
 		836B74AD7280BB37E6CDC2B0 /* TerminalClipboardPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44AEBF8A595BB98DF3453745 /* TerminalClipboardPolicyTests.swift */; };
@@ -123,6 +124,7 @@
 		4F9318F68A3E30A8C403C0E4 /* TerminalSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSession.swift; sourceTree = "<group>"; };
 		51AA686926331863EB06E336 /* SoundSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundSettings.swift; sourceTree = "<group>"; };
 		5D708C981AE7BC5A6E4DA308 /* CaretOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaretOverlay.swift; sourceTree = "<group>"; };
+		5EDE93C1C64DA11B6930A520 /* DrumTerminalView+Keys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DrumTerminalView+Keys.swift"; sourceTree = "<group>"; };
 		603F1F5A4AE5F61C0616C348 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		6467724708E4C263B955A6A7 /* AppearanceProfilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceProfilesView.swift; sourceTree = "<group>"; };
 		6472B824B16A45704FAFFBB7 /* SoundSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SoundSettingsView.swift; sourceTree = "<group>"; };
@@ -232,6 +234,7 @@
 				1EF6F957A46F4FC4C5C71ABA /* AccessibleTerminalView.swift */,
 				5D708C981AE7BC5A6E4DA308 /* CaretOverlay.swift */,
 				2F06DF22B4EBE6B9DB5555F6 /* DrumTerminalView.swift */,
+				5EDE93C1C64DA11B6930A520 /* DrumTerminalView+Keys.swift */,
 				36345830839631726F8A076C /* DrumTerminalView+Menu.swift */,
 				97FACE56781368683A16578A /* GlowOverlay.swift */,
 				E8AA17B44808FA877E741B80 /* SelectionKeeper.swift */,
@@ -490,6 +493,7 @@
 				F30604E85550259BE335D9A6 /* DockBell.swift in Sources */,
 				E7A4FC89F8A02BB076128F25 /* DrumApp.swift in Sources */,
 				A65A11D567B2AA6168CCD036 /* DrumBundle.swift in Sources */,
+				7E3B8CDC33CF6659FDF06D01 /* DrumTerminalView+Keys.swift in Sources */,
 				4F3A0F88D3B1068567553319 /* DrumTerminalView+Menu.swift in Sources */,
 				08C706A246F806E29641B1F2 /* DrumTerminalView.swift in Sources */,
 				65109850D3D02101B5E0819A /* FindBar.swift in Sources */,

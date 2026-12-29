@@ -14,7 +14,10 @@ final class DrumTerminalView: AccessibleTerminalView {
     var optionSendsMeta = true { didSet { optionAsMetaKey = optionSendsMeta } }
     private var pressedAsMeta: [UInt16: Bool] = [:]
     private var keyMonitor: Any?
+    /// Tests replace these three.
     var addKeyMonitor: (NSEvent.EventTypeMask, @escaping (NSEvent) -> NSEvent?) -> Any? = NSEvent.addLocalMonitorForEvents
+    var isTakenByMenu: (NSEvent) -> Bool = { NSApp.mainMenu?.performKeyEquivalent(with: $0) == true }
+    var typedWithoutControl: (NSEvent) -> String? = { $0.characters(byApplyingModifiers: $0.modifierFlags.subtracting(.control)) }
     weak var soundEvents: (any TerminalSoundEvents)?
     weak var timingObserver: (any TerminalTimingObserver)?
     private(set) var cursorShown = true

@@ -240,13 +240,15 @@ struct TerminalSessionTests {
         view.terminalDelegate = input
         var monitor: (NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)?
         view.addKeyMonitor = { monitor = ($0, $1); return nil }
+        view.isTakenByMenu = { _ in false }
+        view.typedWithoutControl = { _ in "[" }
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
         window.makeFirstResponder(view)
         defer { window.contentView = nil; window.close() }
         /// Sends one key event the way AppKit does: to the monitor the view
-        /// registered, then what that passes on to the window.
+        /// registered, then what that passes on to the window, first as a shortcut.
         func press(_ key: String, typing character: String? = nil, _ keyCode: UInt16, with modifiers: NSEvent.ModifierFlags = .option,
                    _ type: NSEvent.EventType = .keyDown, repeating: Bool = false) throws -> String {
             input.bytes = []
@@ -258,14 +260,15 @@ struct TerminalSessionTests {
             #expect(mask.contains(NSEvent.EventTypeMask(type: type)))
             let passedOn = try #require(handler(event))
             #expect(passedOn === event, "Keys go on unchanged")
-            window.sendEvent(passedOn)
+            if type != .keyDown || !window.performKeyEquivalent(with: passedOn) { window.sendEvent(passedOn) }
             return input.text
         }
-        /// Arrows, Delete, Return, Escape, and Control with a digit.
+        /// Arrows, Delete, Return and Escape.
         func pressKeysThatTypeNothing() throws -> [String] {
-            [try press("\u{F702}", 123), try press("\u{F703}", 124), try press("\u{7F}", 51), try press("\r", 36),
-             try press("\u{1B}", 53), try press("5", typing: "\u{1B}", 23, with: [.control, .option])]
+            [try press("\u{F702}", 123), try press("\u{F703}", 124), try press("\u{7F}", 51), try press("\r", 36), try press("\u{1B}", 53)]
         }
+        /// A German layout puts [ on Option-5.
+        func pressControlBracket() throws -> String { try press("5", typing: "\u{1B}", 23, with: [.control, .option]) }
         #expect(state.optionAsMeta, "Meta stays the default")
         for keyboard in ["ordinary", "kitty"] {
             if keyboard == "kitty" { view.feed(text: "\u{1B}[>3u") }
@@ -275,11 +278,14 @@ struct TerminalSessionTests {
             #expect(meta == (keyboard == "kitty" ? "\u{1B}[108;3u" : "\u{1B}l"))
             let others = try pressKeysThatTypeNothing()
             #expect(!others.contains(""))
+            let controlFive = try pressControlBracket()
+            #expect(controlFive == (keyboard == "kitty" ? "\u{1B}[53;7u" : "\u{1B}5"))
             _ = try press("o", 31, with: [.control, .option, .command])
             #expect(try press("l", typing: "@", 37) == meta, "SwiftTerm's hidden shortcut changes nothing")
             state.optionAsMeta = false
             #expect(try press("l", typing: "@", 37) == "@")
             #expect(try pressKeysThatTypeNothing() == others, "\(keyboard): moving and deleting by word still work")
+            #expect(try pressControlBracket() == (keyboard == "kitty" ? controlFive : "\u{1B}"))
             #expect(try press("l", typing: "@", 37) == "@", "Each key decides for itself")
         }
         // A release matches its press after another key, and after Control is

@@ -7,11 +7,17 @@ import Testing
 final class TerminalKeyTests {
     private let session = TerminalSession { _, _ in }
     private let sent = SentBytes()
+    private var monitor: ((NSEvent) -> NSEvent?)?
     private let window = NSPanel(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
                                  styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
 
     init() {
         window.isReleasedWhenClosed = false
+        session.view.addKeyMonitor = { [weak self] in
+            self?.monitor = $1
+            return nil
+        }
+        session.view.isTakenByMenu = { _ in false } // Whatever shortcuts this Mac has.
         window.contentView = session.view
         session.view.terminalDelegate = sent
         window.makeKeyAndOrderFront(nil)
@@ -40,10 +46,78 @@ final class TerminalKeyTests {
         }
         #expect(typed == Array(repeating: [UInt8(ascii: "e")], count: 4))
     }
+
+    /// What the Mac's layouts have for these keys, without and with Control.
+    @Test(arguments: [("Russian ⌃C", "с", "\u{3}", "\u{3}"), ("Greek ⌃D", "δ", "\u{4}", "\u{4}"), ("Hebrew ⌃Z", "ז", "\u{1A}", "\u{1A}"),
+                      ("US ⌃C", "c", "\u{3}", "\u{3}"), ("US ⌃6", "6", "6", "\u{1E}"), ("US ⌃-", "-", "\u{1F}", "\u{1F}"), ("US ⌃/", "/", "/", "\u{1F}"),
+                      ("German ⌃-", "-", "-", "\u{1F}"), ("Swedish ⌃⇧7", "/", "7", "\u{1F}"), ("Dvorak-QWERTY ⌃Z", "z", "/", "\u{1A}")])
+    func controlWorksInEveryLayout(name: String, key: String, typed: String, expected: String) throws {
+        let modifiers: NSEvent.ModifierFlags = name.contains("⇧") ? [.control, .shift] : .control
+        try press(key, typing: typed, with: modifiers)
+        #expect(sent.text == expected)
+        session.view.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+        #expect(try !press(key, typing: typed, with: modifiers), "An input method is composing")
+        session.view.unmarkText()
+        window.makeFirstResponder(nil)
+        #expect(try !press(key, typing: typed, with: modifiers), "Typing goes elsewhere, as in the find bar")
+        window.makeFirstResponder(session.view)
+        session.view.feed(text: "\u{1B}[>1u")
+        #expect(try !press(key, typing: typed, with: modifiers), "Kitty's protocol")
+        #expect(sent.text == "\u{1B}[\(key.unicodeScalars.first!.value);\(modifiers.contains(.shift) ? 6 : 5)u")
+    }
+
+    /// ⌃] on a German, a Swedish and a Spanish keyboard, and what macOS has for it.
+    @Test(arguments: [("6", "\u{1D}"), ("9", "9"), ("ç", "\u{1C}")]) func controlReachesBracketsOnTheOptionKey(key: String, typed: String) throws {
+        session.view.typedWithoutControl = { _ in "]" }
+        session.view.optionSendsMeta = false
+        try press(key, typing: typed, with: [.control, .option])
+        #expect(sent.text == "\u{1D}")
+        session.view.optionSendsMeta = true
+        try press(key, typing: typed, with: [.control, .option])
+        #expect(sent.text == "\u{1B}\(key)", "Meta")
+    }
+
+    /// Enter there types the same character as ⌃C.
+    @Test func controlLeavesTheKeypadAlone() throws {
+        for (key, code) in [("\u{3}", UInt16(76)), ("/", 75), ("-", 78)] {
+            #expect(try !press(key, typing: key, keyCode: code, with: [.control, .numericPad]))
+            #expect(!sent.text.contains("\u{3}") && !sent.text.contains("\u{1F}"))
+        }
+    }
+
+    /// The Mac's settings can give any shortcut to a menu item.
+    @Test func menuItemsComeFirst() throws {
+        let menu = NSMenu()
+        let item = menu.addItem(withTitle: "Own", action: #selector(SentBytes.choose), keyEquivalent: "c")
+        item.keyEquivalentModifierMask = .control
+        item.target = sent
+        session.view.isTakenByMenu = { menu.performKeyEquivalent(with: $0) }
+        session.view.feed(text: "text")
+        session.view.selectAll()
+        #expect(try press("c", typing: "\u{3}", with: .control))
+        #expect(sent.choices == 1 && sent.bytes.isEmpty && session.view.selection.active)
+    }
+
+    /// Sends a key on the way that NSApplication takes. Returns whether someone
+    /// took it before it became ordinary typing.
+    @discardableResult
+    private func press(_ key: String, typing character: String, keyCode: UInt16 = 0, with modifiers: NSEvent.ModifierFlags) throws -> Bool {
+        sent.bytes = []
+        let event = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: character, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode))
+        let monitored = try #require(monitor?(event))
+        if window.performKeyEquivalent(with: monitored) { return true }
+        window.sendEvent(monitored)
+        return false
+    }
 }
 
 @MainActor private final class SentBytes: NSObject, @MainActor TerminalViewDelegate {
     var bytes: [UInt8] = []
+    var text: String { String(decoding: bytes, as: UTF8.self) }
+    var choices = 0
+    @objc func choose() { choices += 1 }
     func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) { bytes.append(contentsOf: data) }
     func sizeChanged(source: SwiftTerm.TerminalView, newCols: Int, newRows: Int) {}
     func setTerminalTitle(source: SwiftTerm.TerminalView, title: String) {}
