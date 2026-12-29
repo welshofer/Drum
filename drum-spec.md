@@ -51,6 +51,8 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Held keys:** every key repeats while it is held, as terminal programs expect, instead of offering accented letters. A choice made for all apps (`ApplePressAndHoldEnabled` in the global defaults) still applies.
 
+**Focus:** programs that ask for it (mode 1004) hear when the terminal loses the keyboard and gets it back, also when that goes to another window or app. Editors use this to look for changed files.
+
 **Pointer:** typing hides it until it moves, as in other text views on the Mac. Shortcuts with ⌘ do not.
 
 **Control keys:** Control sends the control character that macOS has for a key in the current keyboard layout, so ⌃C also works in Russian or Greek. Where it has none for ⌃- or ⌃/, Drum sends ⌃_, with which Emacs and shells undo. When Option does not send Meta, Control also reaches the brackets that a layout has on Option, such as ⌃] on a German or Swedish keyboard. Programs that use Kitty's keyboard protocol get the key itself. A shortcut that someone has given to a menu item comes first.

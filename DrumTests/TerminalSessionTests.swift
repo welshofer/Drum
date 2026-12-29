@@ -1127,6 +1127,45 @@ struct TerminalSessionTests {
         #expect(try menu(.rightMouseDown) != nil)
     }
 
+    /// Whether another view, window or app gets the keyboard is all the same to
+    /// a program. It hears about it once, and nothing that is not so.
+    @Test(arguments: ["", "\u{1B} G"]) func programsHearAboutTheFocus(with eightBitAnswers: String) async throws {
+        let session = TerminalSession { view, _ in
+            view.startProcess(executable: "/bin/sh", args: ["-c", "stty raw -echo; echo ready; exec cat -v"]) // It shows what it gets.
+        }
+        let view = session.view
+        let window = FrontOrNot(contentRect: view.frame, styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            session.shutdown()
+            window.contentView = nil
+        }
+        func ask() { view.dataReceived(slice: Array("\u{1B}[?1004l\u{1B}[?1004h".utf8)[...]) }
+        window.contentView = view // It gets the keyboard, and the program starts.
+        try await wait { screen(session).contains("ready") }
+        view.dataReceived(slice: Array(eightBitAnswers.utf8)[...])
+        ask() // In: the answer.
+        window.isInFront = false // Out.
+        window.makeFirstResponder(nil)
+        window.makeFirstResponder(view)
+        ask() // Out: the answer.
+        window.contentView = nil // As in a power cycle.
+        window.contentView = view
+        ask() // Out: the answer.
+        window.isInFront = true // In.
+        window.makeFirstResponder(nil) // Out, as when Find opens.
+        window.isInFront = false
+        window.isInFront = true
+        window.makeFirstResponder(view) // In.
+        window.contentView = nil // Out.
+        window.contentView = view // In.
+        view.send(txt: ".\n")
+        try await wait { screen(session).contains(".") }
+        let start = eightBitAnswers.isEmpty ? "^[[" : "M-^["
+        let heard = screen(session).components(separatedBy: "ready").last?.split(separator: ".").first?.components(separatedBy: start).dropFirst()
+        #expect(heard?.map { $0 == "I" ? "in" : $0 == "O" ? "out" : $0 } == ["in", "out", "out", "out", "in", "out", "in", "out", "in"])
+    }
+
     @Test(arguments: [("de-DE", "de_DE.UTF-8"), ("pt-BR", "pt_BR.UTF-8"), ("zh-Hans-CN", "zh_CN.UTF-8"), ("en-GB", "en_GB.UTF-8"),
                       ("sr-Latn-RS", "sr_RS.UTF-8@latin"), ("sr-Cyrl-RS", "sr_RS.UTF-8"), ("es-Latn-ES", "es_ES.UTF-8"),
                       ("en-DE", "en_US.UTF-8"), ("tlh", "en_US.UTF-8"), ("", "en_US.UTF-8")])
@@ -1237,4 +1276,11 @@ private final class SentKeys: NSObject, @MainActor TerminalViewDelegate {
     func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
     func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
     func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
+}
+
+private final class FrontOrNot: NSPanel {
+    var isInFront = true {
+        didSet { NotificationCenter.default.post(name: isInFront ? NSWindow.didBecomeKeyNotification : NSWindow.didResignKeyNotification, object: self) }
+    }
+    override var isKeyWindow: Bool { isInFront }
 }
