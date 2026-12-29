@@ -164,6 +164,55 @@ struct TerminalSessionTests {
         #expect(terminal.keyboardEnhancementFlags.isEmpty)
     }
 
+    /// When it asks for them, and before the next shell starts.
+    @Test func aProgramsTitleAndColoursGoWithIt() async throws {
+        let session = TerminalSession(restartDelay: .milliseconds(20)) { _, _ in }
+        defer { session.shutdown() }
+        let view = session.view
+        let theme = TerminalTheme(font: .monospacedSystemFont(ofSize: 14, weight: .regular), phosphor: .p3Amber)
+        theme.apply(to: view, previous: nil)
+        session.appliedTheme = theme
+        func colours() -> [NSColor] { [view.nativeForegroundColor, view.nativeBackgroundColor] }
+        /// What a program hears about the colour red and the cursor's colour.
+        func answers() -> String {
+            let (delegate, input) = (view.terminalDelegate, SentKeys())
+            view.terminalDelegate = input
+            view.feed(text: "\u{1B}]4;1;?\u{7}\u{1B}]12;?\u{7}")
+            view.terminalDelegate = delegate
+            return input.text
+        }
+        func picture() throws -> [UInt8] {
+            try CapturePixels.rgba(#require(TerminalBitmapStore().capture(view, scale: 1, liveResize: false)))
+        }
+        view.feed(text: "text")
+        let (own, ownAnswers, ownPicture) = (colours(), answers(), try picture())
+        #expect(ownAnswers.contains("]4;1;") && ownAnswers.contains("]12;"))
+        view.feed(text: "\u{1B}]10;#00f;#0f0\u{7}")
+        let its = colours()
+        #expect(zip(own, its).allSatisfy { $0 != $1 })
+        #expect(try picture() != ownPicture)
+        view.feed(text: "\u{1B}]110\u{7}")
+        #expect(colours() == [own[0], its[1]])
+        view.feed(text: "\u{1B}]111\u{1B}\\")
+        #expect(colours() == own)
+        #expect(try picture() == ownPicture)
+        view.feed(text: "\u{1B}]4;1;#0ff\u{7}")
+        let changed = answers()
+        view.feed(text: "\u{1B}]110\u{7}\u{1B}]111\u{7}")
+        #expect(changed != ownAnswers && answers() == changed, "These two were the theme's already")
+        // Now it dies, with the same title put aside many times.
+        view.feed(text: "\u{1B}]10;#00f;#0f0;#f0f\u{7}\u{1B}]4;1;#0ff\u{7}\u{1B}]2;a server\u{7}")
+        view.feed(text: String(repeating: "\u{1B}[22;0t", count: 50) + "\u{1B}]2;a program\u{7}")
+        #expect(colours() == its && answers() != ownAnswers && session.title == "a program")
+        _ = try await endShell(session)
+        #expect(colours() == own && answers() == ownAnswers && session.title == "Drum")
+        view.feed(text: "\u{1B}[23;0t")
+        #expect(session.title == "Drum")
+        view.feed(text: "\u{1B}]4;1;#0ff\u{7}")
+        _ = try await endShell(session)
+        #expect(answers() == ownAnswers, "Also if it left the other colours alone")
+    }
+
     /// No full-screen program, one using the usual sequence, and one using the
     /// older sequence, which does not save the cursor; at exit or just after.
     @Test(arguments: ["", "\u{1B}[?1049h", "\u{1B}[?1047h"], [false, true])

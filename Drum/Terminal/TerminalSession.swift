@@ -17,6 +17,7 @@ final class TerminalSession {
     let search: TerminalSearch
 
     private(set) var title = "Drum"
+    @ObservationIgnored private var titleChanges = 0
     private(set) var isRunning = false
     private(set) var launchError: String?
     private(set) var launchFailures = 0
@@ -67,6 +68,7 @@ final class TerminalSession {
         // downstream (mirror refresh on output, glow) would ever fire.
         view.notifyUpdateChanges = true
         TerminalClipboardPolicy.install(on: view.getTerminal(), defaults: defaults)
+        installColourResets()
     }
 
     // MARK: Shell
@@ -272,6 +274,7 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
     /// Shown by `RootView` via `navigationTitle`.
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         self.title = title.isEmpty ? "Drum" : title
+        titleChanges += 1
     }
 
     func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {
@@ -362,6 +365,15 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         // output and the cursor, which the soft reset shows again.
         terminal.setup(isReset: false)
         view.feed(text: "\u{1B}[?1004;1006;2026l\u{1B}[0 q\u{1B}[!p")
+        // Titles that it has put aside, of which SwiftTerm keeps any number.
+        for _ in 0..<1_000 {
+            let before = titleChanges
+            view.feed(text: "\u{1B}[23;0t")
+            if titleChanges == before { break }
+        }
+        // The title, and the colours of text, background and cursor. The soft
+        // reset has restored the palette.
+        view.feed(text: "\u{1B}]2;\u{7}\u{1B}]110\u{7}\u{1B}]111\u{7}\u{1B}]112\u{7}")
         // The restored cursor can sit above existing text. Continue below it.
         var lines: [BufferLine] = []
         while let line = terminal.bufferLine(atRow: lines.count) { lines.append(line) }

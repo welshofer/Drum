@@ -85,3 +85,19 @@ struct TerminalTheme: Equatable {
         }
     }
 }
+
+extension TerminalSession {
+    /// Programs that change the text or the background colour ask for the old
+    /// one when they are done (OSC 110 and 111), which SwiftTerm does not know.
+    /// It derives most of the palette from these two, so whenever one is set, as
+    /// with OSC 10 and 11, the palette starts afresh.
+    func installColourResets() {
+        for code in [110, 111] {
+            view.getTerminal().registerOscHandler(code: code) { [weak self] _ in
+                guard let self, let theme = appliedTheme else { return }
+                if code == 110, view.nativeForegroundColor != theme.foreground { view.nativeForegroundColor = theme.foreground }
+                if code == 111, view.nativeBackgroundColor != theme.background { view.nativeBackgroundColor = theme.background }
+            }
+        }
+    }
+}
