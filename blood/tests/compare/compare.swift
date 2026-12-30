@@ -76,7 +76,7 @@ func load(_ folder: String) -> Never {
     drain()
     var size = winsize()
     _ = ioctl(0, TIOCGWINSZ, &size)
-    answer("\(started) \(now()) \(size.ws_col) \(size.ws_row)")
+    answer("\(started) \(now())")
     while let line = readLine(from: commands) {
         let parts = line.split(separator: " ").map(String.init)
         _ = ioctl(0, TIOCGWINSZ, &size)
@@ -88,7 +88,7 @@ func load(_ folder: String) -> Never {
             drain()
             let end = now()
             put("$ ")
-            answer("\(end - start) \(text.count)")
+            answer("\(end - start) \(size.ws_col) \(size.ws_row)")
         case "dashboard":
             let start = now(), seconds = Double(parts[1])!
             var frame = 0
@@ -171,7 +171,7 @@ func bytes(of folder: URL) -> [(String, Int)] {
 final class Session {
     let app: NSRunningApplication
     let commands: UnsafeMutablePointer<FILE>, answers: UnsafeMutablePointer<FILE>
-    let shell: Double, answering: Double, window: Double, columns: Int, rows: Int
+    let shell: Double, answering: Double, window: Double
     var pid: pid_t { app.processIdentifier }
 
     init(_ bundle: URL, folder: URL, settings: [String: String]) async throws {
@@ -200,7 +200,6 @@ final class Session {
         alarm(0)
         let parts = line.split(separator: " ").compactMap { Double($0) }
         (shell, answering) = (parts[0] - start, parts[1] - start)
-        (columns, rows) = (Int(parts[2]), Int(parts[3]))
         guard seen > 0 else { throw Failure(description: "no window from \(bundle.lastPathComponent)") }
     }
 
@@ -246,8 +245,6 @@ func rest(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(s
 func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: inout Samples) async throws {
     let short = "500", long = "10000"
     var s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{}", "scrollback": short])
-    samples.add("Columns", name, Double(s.columns))
-    samples.add("Rows", name, Double(s.rows))
     try await rest(4)
     let size = windowSize(s.pid) ?? (0, 0)
     samples.add("Window width, points", name, size.0)
@@ -261,8 +258,12 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
     samples.add("CPU, 30 full screens a second with wobble, %", name, app)
     samples.add("CPU of the window server, 30 full screens a second, %", name, server)
     let before = try usage(s.pid).cpu
-    samples.add("Plain output, 16 MB, s", name, try s.ask("plain 16000000")[0])
+    // Asked now, because a window can still be settling when the shell starts.
+    let plain = try s.ask("plain 16000000")
+    samples.add("Plain output, 16 MB, s", name, plain[0])
     samples.add("Processor time for that, s", name, try usage(s.pid).cpu - before)
+    samples.add("Columns", name, plain[1])
+    samples.add("Rows", name, plain[2])
     samples.add("Coloured output, 8 MB, s", name, try s.ask("colour 8000000")[0])
     try await rest(3)
     samples.add("Memory after output, 500 lines kept, MB", name, try usage(s.pid).footprint)
