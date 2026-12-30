@@ -16,19 +16,27 @@ That feeling is the inspiration. Drum is an independent project with its own Swi
 
 ## What it does
 
-- Runs your login shell in one ordinary, resizable macOS window, with native full-screen support.
+- Runs your login shell in one ordinary, resizable macOS window, with native full-screen support. When the shell ends, a new one starts in the same folder.
 - Adds bloom, scanlines, an aperture grille, curvature, vignette, and subtle sync wobble.
-- Offers amber, green, white, and custom phosphors, plus a **Preserve Colours** mode for ANSI and true-colour output.
+- Offers amber, green, white, and custom phosphors, plus a **Preserve colours** mode for ANSI and true-colour output.
 - Includes Glass TTY VT220, IBM VGA 8×16, and system monospace fonts, with quick font zoom.
 - Saves complete appearance profiles and imports/exports them as JSON. Vintage Amber, Green Screen, Cool White, and Daily Driver are included.
-- Keeps 500 to 10,000 lines of history. Selected text stays selected while more output arrives, as long as it is in the history.
+- Keeps 500 lines of history, or up to 10,000 if you choose, and finds text in it. Selected text stays selected while more output arrives, as long as it is in the history.
 - Takes dropped files as paths, offers Copy and Paste on right-click, and shows a bell in the Dock while another app is in front.
 - Provides optional synthesized boot tones, terminal bells, key clicks, CRT flyback whine, and system hum. Sounds start off and pause when Drum is inactive.
 - Lets you turn CRT effects off while keeping the same running shell.
 - Shows the shell's current folder in the title bar.
 - Asks before closing or quitting while a program runs in the foreground.
 
-Drum is an early project. Cathode's adjustable bit rate, transparency, noise, flicker, and slowly fading phosphor persistence are inspirations for the future; they aren't features of Drum today. Tabs and split panes are also outside the current scope.
+## Current limits
+
+Drum is an early project. This is what it doesn't do, or doesn't do well:
+
+- **One window:** there are no tabs or split panes, and they are outside the current scope.
+- **CPU use:** some full-screen programs, such as btop, make Drum redraw the whole picture about 25 times a second while the CRT effect is on. In a large window, that keeps more than one core of an M5 Max busy. Turning the CRT effect off avoids it.
+- **Untrusted text:** don't use Drum for files or servers you don't trust. Its protection against text that is made to attack a terminal isn't complete yet.
+- **Bold and italic:** the two retro fonts don't have them.
+- **Cathode's other tricks:** adjustable bit rate, transparency, noise, flicker, and slowly fading phosphor persistence are inspirations for the future; they aren't features of Drum today.
 
 ## Screenshots
 
@@ -38,11 +46,13 @@ Drum is an early project. Cathode's adjustable bit rate, transparency, noise, fl
   <a href="docs/images/sound.png"><img src="docs/images/sound.png" width="30%" alt="Sound settings with keyboard, power and room tone controls"></a>
 </p>
 
-Appearance, profiles, and sound settings. Click an image to see it at full size.
+Appearance, profiles, and sound settings in October 2026. A few buttons and labels have changed since. Click an image to see it at full size.
 
 ## Build and run
 
-Drum requires **macOS 26 or later**, **Xcode 26 or later** with the macOS 26 SDK (or newer), the **Metal Toolchain**, and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The project uses Swift 6 with complete strict concurrency checking. The latest local verification used Xcode 27.0 on Apple silicon.
+There is no ready-made download yet, so you build Drum yourself. It can't be in the App Store or TestFlight: the sandbox that Apple requires there keeps programs from controlling the terminal, so Tab, the arrow keys, and programs such as Vim wouldn't work.
+
+Drum requires **macOS 26 or later**, **Xcode 26 or later** with the macOS 26 SDK (or newer), the **Metal Toolchain**, and [XcodeGen](https://github.com/yonaskolb/XcodeGen). The project uses Swift 6 with complete strict concurrency checking. It was last built and tested with Xcode 27.3 on macOS 27.3 and Apple silicon.
 
 Install XcodeGen through Homebrew if needed:
 
@@ -67,7 +77,7 @@ open Drum.xcodeproj
 
 Select the **Drum** scheme, choose **My Mac**, and run. Debug and Release use ad-hoc signing; an Apple Developer membership is not needed for a local build. Swift Package Manager downloads the dependencies on the first build.
 
-SwiftTerm includes a build-information plugin. Review the plugin at the revision in `Package.resolved` before approving Xcode's trust prompt. A command-line build can use `-skipPackagePluginValidation` for that invocation after review; the normal build below retains validation:
+SwiftTerm includes a build-information plugin. Review the plugin at the revision in `Package.resolved` before approving Xcode's trust prompt. Until you have approved it, command-line builds stop with a request to validate the plugin. After your review, you can also add `-skipPackagePluginValidation` to a single build:
 
 ```sh
 xcodebuild -project Drum.xcodeproj -scheme Drum \
@@ -75,11 +85,24 @@ xcodebuild -project Drum.xcodeproj -scheme Drum \
   -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile build
 ```
 
+To use Drum like any other app, build the Release version and drag it from the Finder into your Applications folder:
+
+```sh
+xcodebuild -project Drum.xcodeproj -scheme Drum \
+  -configuration Release -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath build \
+  -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile build
+open -R build/Build/Products/Release/Drum.app
+```
+
+Drum doesn't update itself. For a newer version, pull the changes, generate the project, and build it again.
+
 `project.yml` is the project source of truth. Regenerate with XcodeGen after changing project configuration; don't hand-edit the generated project.
 
 ## Using Drum
 
-Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, or enable sounds. Imported profiles are added to your saved list; choose **Apply Profile** to use one. Profiles contain appearance settings only and keep your shell and sound settings intact.
+Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, or enable sounds. The **Terminal** tab has the Option key, the length of the history, bells in the Dock, and clipboard access.
+
+Imported profiles are added to your saved list; choose **Apply Profile** to use one. **Restore Unsaved Look** brings back the last look that you replaced without saving it, until you quit Drum. Profiles contain appearance settings only and keep your shell and sound settings intact.
 
 | Shortcut | Action |
 | --- | --- |
@@ -96,8 +119,11 @@ Open **Drum → Settings…** (⌘,) to tune the picture, apply/save a profile, 
 | ⌘R | Power cycle the picture while the shell keeps running |
 | ⌥⌘R | Reset the terminal when a program has left it garbled |
 | ⌘⇧R | Retry a failed shell launch, when available |
+| ⌘-click | Open a link. Holding ⌘ over it shows where it leads, and links to files and apps ask first |
 
 On a laptop, fn with an arrow key makes Home (←), End (→), Page Up (↑) and Page Down (↓).
+
+When the shell ends, for example after `exit`, Drum starts a new one. To quit, close the window or press ⌘Q.
 
 Drop files on the terminal to insert their paths, ready to use as arguments.
 
@@ -105,17 +131,19 @@ In a program that uses the mouse, such as tmux or htop, hold Shift to select tex
 
 Font size stays within 8–48 pt. Font changes reflow text and clear its selection while preserving the running process and terminal modes. Reduce Motion pauses sync wobble.
 
+Sync wobble keeps Drum drawing even when nothing changes. To save power, turn it off in the Appearance settings.
+
 If your keyboard layout puts characters such as `[`, `]` or `@` on Option, turn off **Edit → Use Option as Meta Key** (⌥⌘O).
 
-Drum runs real shell commands with your user account's normal permissions. It is not sandboxed. Terminal-origin clipboard access is disabled by default; see the Terminal settings before opting in.
+Drum runs real shell commands with your user account's normal permissions. It is not sandboxed. Terminal output, including from other computers over SSH, can't read your clipboard. It can only write to it if you allow that in the Terminal settings.
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and project conventions. [drum-spec.md](drum-spec.md) describes the current scope and acceptance gates; [CLAUDE.md](CLAUDE.md) records implementation invariants.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and project conventions. The tests open Drum windows on your screen for a minute or so. [drum-spec.md](drum-spec.md) describes the current scope and acceptance gates; [CLAUDE.md](CLAUDE.md) records implementation invariants.
 
 The existing AppIntents metadata tooling warning remains unresolved. Regression tests are useful evidence, but physical-display readability, real IME/VoiceOver interaction, and presentation performance still need their specified acceptance checks. Screenshots do not establish those results.
 
-Developer ID signing, notarization, and downloadable-app distribution are documented in [docs/distribution.md](docs/distribution.md). Those are separate from building or sharing the source; no notarized release is claimed here.
+Developer ID signing, notarization, and downloadable-app distribution are documented in [docs/distribution.md](docs/distribution.md). There is no notarized release yet.
 
 ## License and credits
 
