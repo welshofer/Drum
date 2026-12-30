@@ -113,9 +113,9 @@ int main(void) {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         __attribute__((objc_precise_lifetime)) DRMApp *app = [[DRMApp alloc] initWithDefaults:defaults];
         NSApp.delegate = app;
-        double start = DRMNow();
+        double launched = DRMNow();
         [NSApp finishLaunching];
-        printf("      launching took %.0f ms\n", (DRMNow() - start) * 1000);
+        printf("      launching took %.0f ms\n", (DRMNow() - launched) * 1000);
         Wait(1.2);
         DRMTerminalView *view = app.terminal;
         DRMCore *core = app.core;
@@ -216,6 +216,11 @@ int main(void) {
         [core insert:@"\x03"];
         Check(Until(^BOOL { return ![core is:@"busy"]; }), @"and nothing is asked once it has ended");
         app.question = question;
+
+        // Forty megabytes, in which a missed wake-up would leave it waiting.
+        double start = DRMNow();
+        Type(view, @"for i in $(seq 40); do head -c 1000000 /dev/zero | tr '\\0' x | fold -w 90; done; echo; echo all of ''it\r");
+        Check(Until(^BOOL { return [text() containsString:@"all of it"]; }), [NSString stringWithFormat:@"heavy output comes without a pause (%.1f s)", DRMNow() - start]);
 
         // Input methods.
         [view setMarkedText:@"にほ" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(NSNotFound, 0)];

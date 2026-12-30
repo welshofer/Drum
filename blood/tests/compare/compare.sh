@@ -14,7 +14,7 @@ if false; then xcodebuild -project ../Drum.xcodeproj -scheme Drum -configuration
 false && grep -c 'warning:' "$out/xcodebuild.log" || true
 blood run
 xcrun swiftc -O -parse-as-library -swift-version 5 tests/compare/compare.swift -o "$out/compare"
-"$out/compare" stalls target/Drum.app 200; cat /tmp/drum-probe.txt; exit
+"$out/compare" stalls target/Drum.app 300; exit
 "$out/compare" measure "$out/results" "Swift=$xcode/Build/Products/Release/Drum.app" "Blood=target/Drum.app" "${1:-5}"
 {
     printf '{\n  "date": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

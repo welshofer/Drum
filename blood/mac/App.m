@@ -1,12 +1,11 @@
 #import "App.h"
 #import <Accessibility/Accessibility.h>
 #import <Carbon/Carbon.h>
-#import <poll.h>
-#import <sys/ioctl.h>
 #import <fcntl.h>
 #import <unistd.h>
 #import "FindBar.h"
 #import "Form.h"
+#import "Listener.h"
 #import "Sound.h"
 #import "TerminalView.h"
 
@@ -15,7 +14,8 @@
     DRMSound *_sound;
     DRMFindBar *_find;
     NSWindow *_settings;
-    dispatch_source_t _output, _exit;
+    DRMListener *_output;
+    dispatch_source_t _exit;
     BOOL _secret, _mayEnd;
 }
 
@@ -218,14 +218,8 @@
     pid_t pid = (pid_t)drum_pid(_core.app);
     if (fd < 0 || pid <= 0) return;
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
-    // A copy of its own, so the source never watches a number Blood has closed.
-    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
-    if (copy < 0) return;
     __weak DRMApp *app = self;
-    _output = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)copy, 0, dispatch_get_main_queue());
-    dispatch_source_set_event_handler(_output, ^{ [app read]; });
-    dispatch_source_set_cancel_handler(_output, ^{ close(copy); });
-    dispatch_resume(_output);
+    _output = [[DRMListener alloc] initWithTerminal:fd heard:^{ [app read]; }];
     // A job left in the background can hold the terminal open after the shell has gone.
     _exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
     dispatch_source_set_event_handler(_exit, ^{ [app read]; });
@@ -234,38 +228,7 @@
     if (kill(pid, 0) != 0) dispatch_async(dispatch_get_main_queue(), ^{ [app read]; });
 }
 
-static double LastEvent;
-static BOOL Stuck;
-- (void)probe {
-    double quiet = DRMNow() - LastEvent;
-    if (quiet < 0.05 || !_core.app) return;
-    int fd = drum_fd(_core.app);
-    struct pollfd p = {fd, POLLIN, 0};
-    int polled = poll(&p, 1, 0);
-    fd_set set; FD_ZERO(&set); FD_SET(fd, &set);
-    struct timeval none = {0, 0};
-    int selected = select(fd + 1, &set, NULL, NULL, &none);
-    int queued = -1, out = -1;
-    ioctl(fd, FIONREAD, &queued);
-    ioctl(fd, TIOCOUTQ, &out);
-    if ((polled > 0 || selected > 0 || queued > 0) && !Stuck) {
-        Stuck = YES;
-        FILE *f = fopen("/tmp/drum-probe.txt", "a");
-        fprintf(f, "quiet %.3f poll %d (%x) select %d fionread %d outq %d\n", quiet, polled, p.revents, selected, queued, out);
-        fclose(f);
-    }
-    if (quiet > 0.6 && Stuck) {
-        double before = LastEvent;
-        [self read];
-        FILE *f = fopen("/tmp/drum-probe.txt", "a");
-        fprintf(f, "  read by hand after %.3f\n", DRMNow() - before);
-        fclose(f);
-    }
-}
-
 - (void)read {
-    LastEvent = DRMNow();
-    Stuck = NO;
     if (!_core.app) return;
     drum_read(_core.app, DRMNow());
     [_core settle];
@@ -273,7 +236,7 @@ static BOOL Stuck;
 }
 
 - (void)stopReading {
-    if (_output) dispatch_source_cancel(_output);
+    [_output stop];
     _output = nil;
 }
 
