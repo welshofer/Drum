@@ -36,7 +36,7 @@ struct FindBar: View {
     }
 
     private var isComposing: Bool {
-        (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() == true
+        (search.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
     }
 }
 

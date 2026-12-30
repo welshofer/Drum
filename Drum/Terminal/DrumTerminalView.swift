@@ -12,7 +12,7 @@ final class DrumTerminalView: AccessibleTerminalView {
     /// Off, Option types the layout's characters. Keys that type nothing act as
     /// Meta either way: SwiftTerm would otherwise drop ⌥← and ⌥⌫.
     var optionSendsMeta = true { didSet { optionAsMetaKey = optionSendsMeta } }
-    private var pressedAsMeta: [UInt16: Bool] = [:]
+    var pressedAsMeta: [UInt16: Bool] = [:]
     private var keyMonitor: Any?
     /// Tests replace these five.
     var isCommandHeld: () -> Bool = { NSEvent.modifierFlags.contains(.command) }
@@ -86,20 +86,6 @@ final class DrumTerminalView: AccessibleTerminalView {
         }
     }
 
-    /// SwiftTerm has one flag for all keys, and a hidden shortcut that flips
-    /// it. Set it for each key. A release follows its press, whatever else has
-    /// changed in between.
-    private func applyOptionSetting(to event: NSEvent) {
-        guard let window, event.window === window, window.firstResponder === self else { return }
-        guard event.type == .keyDown else {
-            return optionAsMetaKey = pressedAsMeta.removeValue(forKey: event.keyCode) ?? optionSendsMeta
-        }
-        let kind = event.charactersIgnoringModifiers?.unicodeScalars.first?.properties.generalCategory
-        let typesNothing = kind == .control || kind == .privateUse || event.modifierFlags.contains(.control)
-        optionAsMetaKey = optionSendsMeta || typesNothing && !hasMarkedText()
-        if !event.isARepeat { pressedAsMeta[event.keyCode] = optionAsMetaKey }
-    }
-
     isolated deinit {
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
     }
@@ -116,8 +102,17 @@ final class DrumTerminalView: AccessibleTerminalView {
         session?.mirror.markDirty(invalidRect, canWait: keeper.isWriting)
     }
 
+    /// A dead key or an input method takes several keys for one character. SwiftTerm
+    /// goes on as if that were not over when the text has come or was given up, and
+    /// no longer knows most keys with Shift, Control or Option.
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        super.unmarkText()
+    }
+
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
         super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if !hasMarkedText() { super.unmarkText() }
         session?.mirror.markDirty()
     }
 

@@ -1,0 +1,17 @@
+import AppKit
+
+/// Its views act as if it had the keyboard. In truth that stays with whoever is
+/// working on this Mac, and so does the mouse: what someone types or points at
+/// meanwhile would get into the tests, and never reach the app it was meant for.
+final class TestWindow: NSPanel {
+    override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: styleMask.union(.nonactivatingPanel), backing: backing, defer: flag)
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+        ignoresMouseEvents = true
+    }
+
+    override var isKeyWindow: Bool { true }
+    override var canBecomeKey: Bool { false }
+    override func makeKeyAndOrderFront(_ sender: Any?) { orderFrontRegardless() }
+}

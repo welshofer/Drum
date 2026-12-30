@@ -12,9 +12,8 @@ struct TerminalCompositionTests {
         let session = TerminalSession(defaults: defaults)
         let view = session.view
         view.session = nil // Attaching a test-owned window must not launch a shell.
-        let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
+                                styleMask: .titled, backing: .buffered, defer: false)
         window.level = .floating
         if let screen = NSScreen.main?.visibleFrame {
             window.setFrameOrigin(CGPoint(x: screen.maxX - window.frame.width - 24,
@@ -23,7 +22,6 @@ struct TerminalCompositionTests {
         let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
         host.attach(view)
         window.contentView = host
-        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         view.session = session

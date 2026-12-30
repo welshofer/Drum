@@ -336,11 +336,7 @@ struct TerminalSearchTests {
         let state = AppState(defaults: defaults)
         state.terminal.shutdown() // No login shell in tests.
         let (view, search) = (state.terminal.view, state.terminal.search)
-        // SwiftUI handles keys only in a focused window. A panel can have focus
-        // without bringing the app forward.
-        let window = NSPanel(contentRect: CGRect(x: 100, y: 100, width: 720, height: 360),
-                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 720, height: 360), styleMask: .titled, backing: .buffered, defer: false)
         window.contentView = NSHostingView(rootView: RootView().environment(state))
         defer { state.terminal.mirror.stop(); window.contentView = nil; window.close() }
         window.makeKeyAndOrderFront(nil)
@@ -352,7 +348,7 @@ struct TerminalSearchTests {
         editor.insertText("me", replacementRange: editor.selectedRange())
         #expect(try await waitUntil { search.term == "me" && search.status == "3 of 3" })
         func press(_ key: String, _ keyCode: UInt16, _ modifiers: NSEvent.ModifierFlags = []) throws {
-            window.makeKey() // Another suite's window may have taken it.
+            editor.inputContext?.activate()
             window.sendEvent(try #require(NSEvent.keyEvent(
                 with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber,
                 context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: keyCode)))
