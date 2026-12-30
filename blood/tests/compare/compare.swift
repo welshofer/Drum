@@ -15,9 +15,14 @@ func now() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9 }
 
 // MARK: Inside the terminal
 
+/// The longest wait for one piece of output to be taken, and where in the output it was.
+var longest = (wait: 0.0, at: 0)
+
 func put(_ bytes: [UInt8]) {
     var sent = 0
     while sent < bytes.count {
+        let start = now()
+        defer { if now() - start > longest.wait { longest = (now() - start, sent) } }
         let n = bytes[sent...].withUnsafeBytes { write(1, $0.baseAddress, min($0.count, 65_536)) }
         if n < 0 { if errno == EINTR || errno == EAGAIN { continue }; exit(1) }
         sent += n
@@ -84,12 +89,14 @@ func load(_ folder: String) -> Never {
         switch parts[0] {
         case "plain", "colour":
             let text = parts[0] == "plain" ? plainText(Int(parts[1])!) : colourText(Int(parts[1])!)
+            longest = (0, 0)
             let start = now()
             put(text)
+            let sent = now(), wait = longest
             drain()
             let end = now()
             put("$ ")
-            answer("\(end - start) \(size.ws_col) \(size.ws_row)")
+            answer("\(end - start) \(size.ws_col) \(size.ws_row) \(wait.wait) \(wait.at) \(end - sent)")
         case "dashboard":
             let start = now(), seconds = Double(parts[1])!
             var frame = 0
@@ -390,10 +397,14 @@ func stalls(_ arguments: [String]) async throws {
     var times: [Double] = []
     for _ in 0..<(Int(arguments[1]) ?? 50) {
         let watch = Task.detached { [pid = s.pid] in
-            try await Task.sleep(for: .seconds(1))
-            print(try run("/usr/bin/sample", ["\(pid)", "1", "-mayDie"], quiet: true).prefix(9000))
+            try await Task.sleep(for: .milliseconds(500))
+            let before = try usage(pid).cpu
+            try await Task.sleep(for: .milliseconds(200))
+            print("cpu while it stood still: \(Int((try usage(pid).cpu - before) / 0.2 * 100))%")
         }
-        times.append(try s.ask("colour 8000000")[0])
+        let got = try s.ask("colour 8000000")
+        times.append(got[0])
+        if got[0] > 0.6 { print("took \(short(got[0])) s: longest wait \(short(got[3])) s at byte \(Int(got[4])), last answer after \(short(got[5])) s") }
         watch.cancel()
         _ = try? await watch.value
     }
