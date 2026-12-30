@@ -14,4 +14,10 @@ final class TestWindow: NSPanel {
     override var isKeyWindow: Bool { true }
     override var canBecomeKey: Bool { false }
     override func makeKeyAndOrderFront(_ sender: Any?) { orderFrontRegardless() }
+
+    /// macOS lets clicks through to the windows below, but still reports the pointer
+    /// when it comes and goes.
+    override func sendEvent(_ event: NSEvent) {
+        if ![.mouseEntered, .mouseExited, .cursorUpdate].contains(event.type) { super.sendEvent(event) }
+    }
 }
