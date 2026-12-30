@@ -401,6 +401,8 @@ func stalls(_ arguments: [String]) async throws {
             let before = try usage(pid).cpu
             try await Task.sleep(for: .milliseconds(200))
             print("cpu while it stood still: \(Int((try usage(pid).cpu - before) / 0.2 * 100))%")
+            let text = try run("/usr/bin/sample", ["\(pid)", "1", "-mayDie"], quiet: true)
+            print(text.components(separatedBy: "Call graph:").last!.split(separator: "\n").prefix(130).map { $0.prefix(210) }.joined(separator: "\n"))
         }
         let got = try s.ask("colour 8000000")
         times.append(got[0])
