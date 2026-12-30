@@ -1,0 +1,164 @@
+{
+ "first_launch": {
+  "Blood": [0.824],
+  "Swift": [2.452]
+ },
+ "samples": {
+  "CPU, 30 full screens a second with wobble, app alone, %": {
+   "Blood": [11.893, 8.363, 13.102, 12.951, 10.575],
+   "Swift": [39.914, 39.054, 29.507, 39.606, 39.134]
+  },
+  "CPU, 30 full screens a second with wobble, app and window server, %": {
+   "Blood": [31.617, 19.808, 34.967, 34.207, 27.673],
+   "Swift": [54.688, 54.247, 40.411, 53.372, 53.27]
+  },
+  "CPU, at a prompt with CRT off, app alone, %": {
+   "Blood": [0.693, 0.984, 0.876, 0.798, 0.991],
+   "Swift": [0.083, 0.124, 0.114, 0.053, 0.048]
+  },
+  "CPU, at a prompt with CRT off, app and window server, %": {
+   "Blood": [1.965, 2.609, 2.501, 1.924, 2.425],
+   "Swift": [13.332, 13.911, 15.147, 9.905, 12.104]
+  },
+  "CPU, at a prompt with wobble, app alone, %": {
+   "Blood": [7.559, 6.688, 8.657, 9.387, 6.979],
+   "Swift": [13.856, 20.49, 17.579, 21.443, 21.748]
+  },
+  "CPU, at a prompt with wobble, app and window server, %": {
+   "Blood": [24.197, 19.233, 27.564, 29.909, 21.33],
+   "Swift": [26.852, 39.316, 33.317, 41.573, 42.379]
+  },
+  "CPU, at a prompt without wobble, app alone, %": {
+   "Blood": [0.851, 0.925, 0.987, 0.58, 0.935],
+   "Swift": [1.347, 2.186, 2.01, 1.628, 1.888]
+  },
+  "CPU, at a prompt without wobble, app and window server, %": {
+   "Blood": [2.268, 2.19, 2.398, 1.221, 2.235],
+   "Swift": [8.083, 10.548, 10.26, 9.651, 8.949]
+  },
+  "Coloured output, 8 MB, s": {
+   "Blood": [0.286, 0.405, 0.316, 0.24, 0.352],
+   "Swift": [2.908, 1.462, 2.118, 1.338, 1.298]
+  },
+  "Columns": {
+   "Blood": [96, 96, 96, 96, 96],
+   "Swift": [95, 95, 95, 95, 95]
+  },
+  "Launch: terminal answering, s": {
+   "Blood": [0.593, 0.516, 0.587, 0.273, 0.597, 0.489, 0.581, 0.612, 0.557, 0.42, 0.444, 0.752, 0.394, 0.371, 0.358, 0.348, 0.354, 0.38, 0.383, 0.356],
+   "Swift": [0.982, 0.639, 0.724, 0.626, 0.668, 0.673, 0.591, 1.006, 0.639, 0.647, 0.526, 0.581, 0.537, 0.452, 0.449, 0.454, 0.416, 0.447, 0.437, 0.419]
+  },
+  "Launch: window on screen, s": {
+   "Blood": [0.582, 0.5, 0.58, 0.309, 0.594, 0.471, 0.575, 0.605, 0.547, 0.413, 0.434, 0.431, 0.395, 0.365, 0.351, 0.341, 0.357, 0.376, 0.379, 0.35],
+   "Swift": [0.808, 0.618, 0.7, 0.589, 0.657, 0.645, 0.564, 0.783, 0.61, 0.625, 0.506, 0.519, 0.515, 0.433, 0.431, 0.43, 0.4, 0.426, 0.423, 0.401]
+  },
+  "Memory after launch, CRT off, MB": {
+   "Blood": [27.705, 27.658, 27.33, 27.268, 27.424],
+   "Swift": [30.111, 30.955, 31.08, 30.658, 30.877]
+  },
+  "Memory after launch, MB": {
+   "Blood": [30.893, 31.236, 31.127, 30.44, 30.518],
+   "Swift": [47.736, 50.002, 51.783, 51.986, 45.19]
+  },
+  "Memory after output, 10,000 lines kept, MB": {
+   "Blood": [39.971, 39.971, 40.033, 40.158, 40.049],
+   "Swift": [84.252, 81.315, 81.221, 81.221, 80.127]
+  },
+  "Memory after output, 500 lines kept, MB": {
+   "Blood": [32.674, 32.705, 32.971, 32.299, 32.487],
+   "Swift": [59.299, 57.737, 55.487, 57.424, 57.08]
+  },
+  "Most memory used, 10,000 lines kept, MB": {
+   "Blood": [39.971, 39.971, 40.049, 40.158, 40.049],
+   "Swift": [89.893, 91.158, 89.533, 89.533, 88.565]
+  },
+  "Most memory used, 500 lines kept, MB": {
+   "Blood": [33.158, 32.94, 33.205, 32.299, 32.955],
+   "Swift": [62.924, 64.737, 61.393, 63.174, 62.705]
+  },
+  "Plain output, 16 MB, 10,000 lines kept, s": {
+   "Blood": [0.457, 0.536, 0.397, 0.505, 0.362],
+   "Swift": [0.907, 0.777, 0.64, 0.611, 0.685]
+  },
+  "Plain output, 16 MB, CRT off, s": {
+   "Blood": [0.495, 0.522, 0.483, 0.552, 0.316],
+   "Swift": [0.433, 0.464, 0.481, 0.453, 0.517]
+  },
+  "Plain output, 16 MB, s": {
+   "Blood": [0.394, 0.531, 0.437, 0.352, 0.567],
+   "Swift": [1.365, 0.714, 0.707, 0.612, 0.721]
+  },
+  "Processor time for that, s": {
+   "Blood": [0.283, 0.379, 0.308, 0.243, 0.425],
+   "Swift": [1.993, 1.205, 1.168, 1.068, 1.162]
+  },
+  "Rows": {
+   "Blood": [15, 15, 15, 15, 15],
+   "Swift": [15, 15, 15, 15, 15]
+  },
+  "Window height, points": {
+   "Blood": [400, 400, 400, 400, 400],
+   "Swift": [400, 400, 400, 400, 400]
+  },
+  "Window width, points": {
+   "Blood": [1024, 1024, 1024, 1024, 1024],
+   "Swift": [1024, 1024, 1024, 1024, 1024]
+  }
+ },
+ "size": {
+  "Blood": {
+   "app": 7409259,
+   "files": {
+    "Contents/Info.plist": 1339,
+    "Contents/MacOS/Drum": 2513504,
+    "Contents/Resources/CREDITS.md": 1990,
+    "Contents/Resources/Drum.icns": 4686450,
+    "Contents/Resources/Fonts/Glass_TTY_VT220-LICENSE.txt": 1210,
+    "Contents/Resources/Fonts/Glass_TTY_VT220.ttf": 88228,
+    "Contents/Resources/Fonts/Px437_IBM_VGA_8x16-LICENSE.txt": 20133,
+    "Contents/Resources/Fonts/Px437_IBM_VGA_8x16.ttf": 26128,
+    "Contents/Resources/LICENSE": 1071,
+    "Contents/Resources/THIRD_PARTY_NOTICES.md": 2525,
+    "Contents/Resources/default.metallib": 31980,
+    "Contents/Resources/licenses/Blood-LICENSE.txt": 1064,
+    "Contents/Resources/licenses/Blood-THIRD-PARTY-NOTICES.md": 26388,
+    "Contents/Resources/licenses/Blood-UNICODE-LICENSE.txt": 1995,
+    "Contents/_CodeSignature/CodeResources": 5254
+   },
+   "program": 2513504,
+   "program_without_local_symbols": 2513504
+  },
+  "Swift": {
+   "app": 10969894,
+   "files": {
+    "Contents/Info.plist": 1911,
+    "Contents/MacOS/Drum": 4543888,
+    "Contents/PkgInfo": 8,
+    "Contents/Resources/AppIcon.icns": 113201,
+    "Contents/Resources/Assets.car": 6013224,
+    "Contents/Resources/CREDITS.md": 1990,
+    "Contents/Resources/Fonts/Glass_TTY_VT220-LICENSE.txt": 1210,
+    "Contents/Resources/Fonts/Glass_TTY_VT220.ttf": 88228,
+    "Contents/Resources/Fonts/Px437_IBM_VGA_8x16-LICENSE.txt": 20133,
+    "Contents/Resources/Fonts/Px437_IBM_VGA_8x16.ttf": 26128,
+    "Contents/Resources/LICENSE": 1071,
+    "Contents/Resources/SwiftTerm_SwiftTerm.bundle/Contents/Info.plist": 1131,
+    "Contents/Resources/SwiftTerm_SwiftTerm.bundle/Contents/Resources/default.metallib": 27204,
+    "Contents/Resources/THIRD_PARTY_NOTICES.md": 2901,
+    "Contents/Resources/default.metallib": 122364,
+    "Contents/_CodeSignature/CodeResources": 5302
+   },
+   "program": 4543888,
+   "program_without_local_symbols": 2606832
+  }
+ },
+ "system": {
+  "chip": "Apple M1 (Virtual)",
+  "cores": "3",
+  "display_hz": "60",
+  "display_scale": "1.0",
+  "macOS": "Version 26.7.3 (Build 25G342)",
+  "machine": "VirtualMac2,1",
+  "reduce_motion": "false"
+ }
+}

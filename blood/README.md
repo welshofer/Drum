@@ -37,6 +37,21 @@ tests/headless/build.sh
 target/render out.png 1280 400 2 'ls -la /'
 ```
 
+## Beside the Swift app
+
+On the same Mac, both built for Apple silicon and keeping 500 lines:
+
+| | Swift | Blood |
+| --- | ---: | ---: |
+| App on disk | 11.0 MB | 7.4 MB |
+| Memory after launch | 50 MB | 31 MB |
+| Memory after a flood of output | 57 MB | 33 MB |
+| 16 MB of plain output | 0.71 s | 0.44 s |
+| 8 MB of coloured output | 1.46 s | 0.32 s |
+
+[All the numbers](../docs/benchmarks/2026-12-29-swift-and-blood/summary.md), where Blood doesn't win, and
+what that Mac couldn't show. `tests/compare/compare.sh` measures again.
+
 ## How it fits together
 
 Blood decides; the host carries it out. Every decision is testable without a window.

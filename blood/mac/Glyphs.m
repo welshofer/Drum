@@ -17,6 +17,14 @@ enum { Bold = 1, Italic = 2 };
     NSArray<NSString *> *names = @[@"Glass_TTY_VT220", @"Px437_IBM_VGA_8x16"];
     double pixels = size * scale;
     NSFont *plain = face < names.count ? [NSFont fontWithName:names[face] size:pixels] : nil;
+    if (plain && face == 0) {
+        // The VT220 had other characters in these places, or none, and so does its font: Œ for ×,
+        // and a small "A0" for a no-break space. Without them, another font has the right ones.
+        NSMutableCharacterSet *right = [plain.coveredCharacterSet mutableCopy];
+        [right removeCharactersInString:@"\u00A0¤¦¨¬®¯´¸¾Ð×ÝÞð÷ýþÿ"];
+        NSFontDescriptor *less = [plain.fontDescriptor fontDescriptorByAddingAttributes:@{NSFontCharacterSetAttribute: right}];
+        plain = [NSFont fontWithDescriptor:less size:pixels] ?: plain;
+    }
     plain = plain ?: [NSFont monospacedSystemFontOfSize:pixels weight:NSFontWeightRegular];
     for (uint32_t style = 0; style < 4; style++) {
         NSFont *font = plain;

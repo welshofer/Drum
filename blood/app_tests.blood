@@ -191,8 +191,10 @@ test "composed text leaves no trace in the keys after it" {
         let a = app("/bin/sh")
         a.compose("´", 1)
         assert a.pane.key_context(true).composing
+        let before = a.pane.revision
         a.insert("é", 0.0)
-        assert !a.pane.key_context(true).composing
+        // Not every program shows what was typed, so the picture is drawn again whatever it does.
+        assert !a.pane.key_context(true).composing && a.pane.revision > before
         a.compose("´", 1)
         a.compose("", 0)
         assert !a.pane.key_context(true).composing

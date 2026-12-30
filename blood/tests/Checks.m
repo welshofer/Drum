@@ -138,6 +138,18 @@ int main(void) {
         }
         Check(ink > 20 && alpha == 0 && colour > 200, @"letters rasterize as coverage and emoji in colour");
 
+        // Where the VT220's font has something else, another font has the character itself.
+        DRMGlyphs *tty = [[DRMGlyphs alloc] initWithFace:0 size:20 scale:2];
+        NSUInteger (^inked)(NSString *) = ^NSUInteger(NSString *c) {
+            NSData *drawn = [tty draw:c style:0 cells:1 width:tty.cellWidth + 10 height:tty.cellHeight + 10];
+            const uint8_t *p = drawn.bytes;
+            NSUInteger n = 0;
+            for (NSUInteger i = 1; i < drawn.length; i += 4) n += p[i] > 64;
+            return n;
+        };
+        NSData *times = [tty draw:@"×" style:0 cells:1 width:tty.cellWidth + 10 height:tty.cellHeight + 10], *ligature = [tty draw:@"Œ" style:0 cells:1 width:tty.cellWidth + 10 height:tty.cellHeight + 10];
+        Check(inked(@"\u00A0") == 0 && inked(@"×") > 10 && inked(@"é") > 10 && ![times isEqual:ligature], @"× and the no-break space look like themselves in the default font");
+
         // Typing, output, picture.
         NSString *(^text)(void) = ^{ return [core text:@"access"]; };
         Type(view, @"printf 'drum-%s\\n' check; printf '\\033]0;from the shell\\007'\r");
