@@ -106,8 +106,11 @@ final class DrumTerminalView: AccessibleTerminalView {
     /// goes on as if that were not over when the text has come or was given up, and
     /// no longer knows most keys with Shift, Control or Option.
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        let wasComposing = hasMarkedText()
         super.insertText(string, replacementRange: replacementRange)
         super.unmarkText()
+        // Not every program shows what was typed. In Vim, ^ is a command.
+        if wasComposing { session?.mirror.markDirty() }
     }
 
     override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {

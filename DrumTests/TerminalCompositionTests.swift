@@ -42,7 +42,7 @@ struct TerminalCompositionTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(session.mirror.image === idleMirror, "The mirror must have reached idle before composition")
 
-        for pair in [("alpha", "bravo"), ("かな", "漢字")] {
+        for pair in [("alpha", "bravo", isGivenUp: true), ("かな", "漢字", isGivenUp: false)] {
             let before = session.mirror.image
             view.setMarkedText(pair.0, selectedRange: NSRange(location: 0, length: 0),
                                replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -72,8 +72,9 @@ struct TerminalCompositionTests {
             #expect(candidateRect.width > 0 && candidateRect.height > 0)
             #expect(actualRange == range)
 
+            // There is no program that would show the text once it has been typed.
             let beforeClear = session.mirror.image
-            view.unmarkText()
+            if pair.isGivenUp { view.unmarkText() } else { view.insertText(pair.1, replacementRange: NSRange(location: NSNotFound, length: 0)) }
             #expect(!view.hasMarkedText())
             let cleared = try await displayedSnapshot(session, previous: beforeClear, crtEnabled: crtEnabled,
                                                        scale: window.backingScaleFactor)
