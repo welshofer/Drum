@@ -8,14 +8,14 @@ out=target/compare
 # Xcode's checkouts hold links, which Blood won't load inside a package.
 xcode=${TMPDIR:-/tmp}/drum-compare-xcode
 mkdir -p "$out"
-if false; then xcodebuild -project ../Drum.xcodeproj -scheme Drum -configuration Release -derivedDataPath "$xcode" \
+xcodebuild -project ../Drum.xcodeproj -scheme Drum -configuration Release -derivedDataPath "$xcode" \
     -destination 'generic/platform=macOS' ARCHS=arm64 ONLY_ACTIVE_ARCH=NO $PLUGINS build > "$out/xcodebuild.log" 2>&1 \
-    || { tail -40 "$out/xcodebuild.log"; exit 1; }; fi
-false && grep -c 'warning:' "$out/xcodebuild.log" || true
+    || { tail -40 "$out/xcodebuild.log"; exit 1; }
+grep -c 'warning:' "$out/xcodebuild.log" || true
 blood run
 xcrun swiftc -O -parse-as-library -swift-version 5 tests/compare/compare.swift -o "$out/compare"
-"$out/compare" stalls target/Drum.app 300; exit
 "$out/compare" measure "$out/results" "Swift=$xcode/Build/Products/Release/Drum.app" "Blood=target/Drum.app" "${1:-5}"
+"$out/compare" stalls target/Drum.app 60
 {
     printf '{\n  "date": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf '  "commit": "%s",\n' "$(git rev-parse HEAD)"

@@ -217,11 +217,6 @@ int main(void) {
         Check(Until(^BOOL { return ![core is:@"busy"]; }), @"and nothing is asked once it has ended");
         app.question = question;
 
-        // Forty megabytes, in which a missed wake-up would leave it waiting.
-        double start = DRMNow();
-        Type(view, @"for i in $(seq 40); do head -c 1000000 /dev/zero | tr '\\0' x | fold -w 90; done; echo; echo all of ''it\r");
-        Check(Until(^BOOL { return [text() containsString:@"all of it"]; }), [NSString stringWithFormat:@"heavy output comes without a pause (%.1f s)", DRMNow() - start]);
-
         // Input methods.
         [view setMarkedText:@"にほ" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
         NSRect caret = [view firstRectForCharacterRange:NSMakeRange(0, 1) actualRange:nil];
@@ -305,6 +300,11 @@ int main(void) {
         [core change:@"sound.bell.preview" to:@""];
         NSString *form = [core text:@"form:sound"];
         Check(![form containsString:@"Could not prepare"], @"sounds load");
+
+        // Forty megabytes, in which a missed wake-up would leave it waiting.
+        double start = DRMNow();
+        Type(view, @"for i in $(seq 40); do head -c 1000000 /dev/zero | tr '\\0' x | fold -w 90; done; echo; echo all of ''it\r");
+        Check(Until(^BOOL { return [text() containsString:@"all of it"]; }), [NSString stringWithFormat:@"heavy output comes without a pause (%.1f s)", DRMNow() - start]);
 
         // Power and quitting.
         [core command:@"power_cycle"];
