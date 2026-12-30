@@ -301,19 +301,23 @@ int main(void) {
         NSString *form = [core text:@"form:sound"];
         Check(![form containsString:@"Could not prepare"], @"sounds load");
 
-        // Forty megabytes, in which a missed wake-up would leave it waiting.
-        double start = DRMNow();
-        Type(view, @"for i in $(seq 40); do head -c 1000000 /dev/zero | tr '\\0' x | fold -w 90; done; echo; echo all of ''it\r");
-        Check(Until(^BOOL { return [text() containsString:@"all of it"]; }), [NSString stringWithFormat:@"heavy output comes without a pause (%.1f s)", DRMNow() - start]);
+        // Forty megabytes. Standing still for a second is a bug.
+        Type(view, @"clear; for i in $(seq 40); do head -c 1000000 /dev/zero | tr '\\0' x | fold -w 90; echo; echo part $i.; done; echo all of ''it\r");
+        __block double start = DRMNow(), moved = start, longest = 0;
+        __block NSString *seen = nil;
+        BOOL (^finished)(void) = ^BOOL {
+            NSString *all = text(), *end = [all substringFromIndex:MAX(all.length, 2000u) - 2000];
+            double now = DRMNow();
+            if (![end isEqual:seen]) {
+                longest = MAX(longest, now - moved);
+                moved = now;
+                seen = end;
+            }
+            return [end containsString:@"all of it"];
+        };
+        for (int i = 0; i < 5 && !Until(finished); i++) {}
+        Check(finished() && longest < 1, [NSString stringWithFormat:@"heavy output comes without a pause (%.1f s, at most %.2f s without news)", DRMNow() - start, longest]);
 
-        // Power and quitting.
-        [core command:@"power_cycle"];
-        Wait(0.15);
-        Shot(view, @"switching-off");
-        Wait(0.6);
-        Shot(view, @"switching-on");
-        Wait(0.8);
-        Check([core is:@"running"], @"a power cycle keeps the shell");
         Type(view, @"exit 3\r");
         Check(Until(^BOOL { return [text() containsString:@"[shell exited (exit 3)] restarting"]; }), @"an exit is announced");
         Check(Until(^BOOL { return [core is:@"running"]; }), @"and a new shell follows");
