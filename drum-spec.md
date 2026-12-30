@@ -55,9 +55,11 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Pointer:** typing hides it until it moves, as in other text views on the Mac. Shortcuts with ⌘ do not.
 
-**Control keys:** Control sends the control character that macOS has for a key in the current keyboard layout, so ⌃C also works in Russian or Greek. Where it has none for ⌃- or ⌃/, Drum sends ⌃_, with which Emacs and shells undo. When Option does not send Meta, Control also reaches the brackets that a layout has on Option, such as ⌃] on a German or Swedish keyboard. Programs that use Kitty's keyboard protocol get the key itself. A shortcut that someone has given to a menu item comes first.
+**Control keys:** Control sends the control character that macOS has for a key in the current keyboard layout, so ⌃C also works in Russian or Greek. Where it has none for ⌃- or ⌃/, Drum sends ⌃_, with which Emacs and shells undo. ⌃⌫ sends what Delete sends alone. ⌃⏎ is the Mac's shortcut for the context menu. When Option does not send Meta, Control also reaches the brackets that a layout has on Option, such as ⌃] on a German or Swedish keyboard. Programs that use Kitty's keyboard protocol get the key itself, also ⌃⏎. A shortcut that someone has given to a menu item comes first.
 
 **Line keys:** ⌘← and ⌘→ go to the start and the end of the line being typed. ⌘⌫ deletes what is before the cursor; zsh deletes the whole line. Drum sends ⌃A, ⌃E and ⌃U for them. On the alternate screen, which full-screen programs use, the arrows send Home and End, because ⌃A is often tmux's prefix and counts up in Vim. With Kitty's keyboard protocol, SwiftTerm reports the arrows with ⌘ instead, and nothing for ⌘⌫.
+
+**Word keys:** on the normal screen, ⌥← and ⌥→ send ESC b and ESC f, and ⌥⌦ sends ESC d. Shells know these as the previous word, the next word, and deleting one; of `ESC[1;3D` they keep a part as text. Full-screen programs get that, and with Kitty's protocol the keys themselves.
 
 **Selecting during output:** a selection stays on its text while a program keeps printing, and follows it into the scrollback. It ends when its lines are dropped, cleared or pushed down by a scroll region above them, when a program leaves other text in its place, or when the window changes its number of rows or columns. A program that reads the mouse gets it, but dragging with Shift selects text there too, unless the program claims Shift as well (XTSHIFTESCAPE). Copy never takes text that has replaced the selected one.
 
