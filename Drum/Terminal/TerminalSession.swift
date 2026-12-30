@@ -296,7 +296,7 @@ final class TerminalSession {
     }
 }
 
-/// Isolated conformance (SE-0470): SwiftTerm 1.20 declares this protocol
+/// Isolated conformance (SE-0470): SwiftTerm 1.21 declares this protocol
 /// without an actor, but every call into it comes from the view on the main
 /// actor, so the conformance is main-actor-only and the compiler enforces it.
 extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {

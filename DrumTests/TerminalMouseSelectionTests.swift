@@ -11,6 +11,8 @@ final class TerminalMouseSelectionTests {
     private var view: DrumTerminalView { session.view }
     private var text: String? { view.keeper.text }
     private let full: String, long: String, columns: Int
+    /// If Drum is busy, the button can be up again before Drum hears of any of it.
+    private var hearsLate = false
 
     init() {
         columns = session.view.getTerminal().cols
@@ -30,7 +32,7 @@ final class TerminalMouseSelectionTests {
         let point = NSPoint(x: (CGFloat(column) + 0.5) * view.caretFrame.width, y: view.bounds.height - (CGFloat(row) + 0.5) * view.rowHeight)
         let event = try #require(NSEvent.mouseEvent(with: type, location: view.convert(point, to: nil), modifierFlags: modifiers, timestamp: 0,
                                                     windowNumber: 0, context: nil, eventNumber: 0, clickCount: clicks, pressure: 1))
-        view.keeper.isMouseDown = { type != .leftMouseUp }
+        view.keeper.isMouseDown = { [hearsLate] in !hearsLate && type != .leftMouseUp }
         switch type {
         case .leftMouseDown: view.mouseDown(with: event)
         case .leftMouseDragged: view.mouseDragged(with: event)
@@ -143,12 +145,56 @@ final class TerminalMouseSelectionTests {
         }
     }
 
-    @Test func aTripleClickTakesTheWholeLine() throws {
+    @Test(arguments: [false, true]) func aTripleClickTakesTheWholeLine(hearsLate: Bool) throws {
+        self.hearsLate = hearsLate
         for (row, line) in [(0, full), (1, "short"), (2, long), (3, long), (4, long), (5, "last")] {
             #expect(try select(clicks: 3, from: (row, 3), over: (row, 4)) == [line, line], "\(row)")
             #expect(view.accessibilitySelectedText() == line)
         }
         #expect(try select(clicks: 3, from: (3, 3), over: (1, 3), (3, 9), (5, 3), (4, 0)) == [long, "short\n\(long)", long, "\(long)\nlast", long])
+    }
+
+    @Test(arguments: [false, true]) func shiftGoesOnByLinesAfterATripleClick(hearsLate: Bool) throws {
+        self.hearsLate = hearsLate
+        try select(clicks: 3, from: (3, 3))
+        for (row, lines) in [(5, "\(long)\nlast"), (1, "short\n\(long)"), (0, "\(full)\nshort\n\(long)"), (4, long), (5, "\(long)\nlast")] {
+            try mouse(.leftMouseDown, row, 2, with: .shift)
+            #expect(text == lines, "\(row)")
+            try mouse(.leftMouseUp, row, 2, with: .shift)
+        }
+    }
+
+    /// At the edge, SwiftTerm goes on without another event.
+    @Test(arguments: [false, true]) func aRestingMouseGoesOnByLines(hearsLate: Bool) throws {
+        self.hearsLate = hearsLate
+        func rest(_ row: Int, _ column: Int) { view.selection.dragExtend(bufferPosition: Position(col: column, row: row)) }
+        try mouse(.leftMouseDown, 3, 3, clicks: 3)
+        for (row, lines) in [(5, "\(long)\nlast"), (1, "short\n\(long)")] {
+            rest(row, 2)
+            #expect(text == lines, "\(row)")
+        }
+        // Nobody selects what a program writes there meanwhile.
+        output("\u{1B}[2Hother")
+        rest(1, 2)
+        #expect(text == "short\n\(long)")
+        try mouse(.leftMouseUp, 1, 2, clicks: 3)
+        // From the first line to the last column is not everything yet.
+        output("\u{1B}c\(long)")
+        try mouse(.leftMouseDown, 0, 3, clicks: 3)
+        rest(0, columns - 1)
+        #expect(text == long)
+        try mouse(.leftMouseUp, 0, columns - 1, clicks: 3)
+    }
+
+    /// The button can still be down, or its release missing, as when a dialog came up.
+    @Test(arguments: [false, true]) func selectAllTakesEverythingAlsoDuringAClick(hearsLate: Bool) throws {
+        self.hearsLate = hearsLate
+        for clicks in 1...3 {
+            try select(clicks: clicks, from: (5, 0), over: (5, 2))
+            try mouse(.leftMouseDown, 0, 0, with: .shift)
+            view.selectAll()
+            #expect(text == "\(full)\nshort\n\(long)\nlast", "\(clicks) clicks")
+        }
     }
 
     /// A double-click comes before it, and can have taken as many columns.
@@ -251,10 +297,11 @@ final class TerminalMouseSelectionTests {
         try mouse(.leftMouseUp, 2, 90)
     }
 
-    @Test func aDragOnTheSameLinesDoesNotTakeWhatWasWrittenThere() throws {
+    @Test(arguments: [false, true]) func aDragOnTheSameLinesDoesNotTakeWhatWasWrittenThere(hearsLate: Bool) throws {
+        self.hearsLate = hearsLate
         try mouse(.leftMouseDown, 3, 1, clicks: 3)
-        // The second time, the first row does not run on any more.
-        for change in ["\u{1B}[4;9HX", "\u{1B}[3HNEW\u{1B}[K"] {
+        // First its middle does not run on into its last row any more, then its first row not into the middle.
+        for change in ["\u{1B}[4;9HX\u{1B}[K", "\u{1B}[3HNEW\u{1B}[K"] {
             output(change)
             try mouse(.leftMouseDragged, 3, 2, clicks: 3)
             #expect(text == long)

@@ -69,7 +69,7 @@ class AccessibleTerminalView: LocalProcessTerminalView {
         let isForProgram = isForProgram(event)
         if isForProgram { selection.selectNone() }
         if event.modifierFlags.contains(.shift) { keeper.undoReversal() }
-        super.mouseDown(with: event)
+        keeper.duringMouse { super.mouseDown(with: event) }
         press = isForProgram || selection.active ? nil : event
     }
 
@@ -81,9 +81,11 @@ class AccessibleTerminalView: LocalProcessTerminalView {
     /// SwiftTerm starts a selection where the first move ends. That can be some
     /// characters or lines away from the press, if the mouse is quick or Drum busy.
     override func mouseDragged(with event: NSEvent) {
-        if let press, !selection.active, !isForProgram(press), !isForProgram(event) { super.mouseDragged(with: press) }
+        keeper.duringMouse {
+            if let press, !selection.active, !isForProgram(press), !isForProgram(event) { super.mouseDragged(with: press) }
+            super.mouseDragged(with: event)
+        }
         press = nil
-        super.mouseDragged(with: event)
     }
 
     /// A message of Drum's own. It is output as well, as far as a selection goes.

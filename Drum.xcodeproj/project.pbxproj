@@ -62,6 +62,7 @@
 		8D1E247201E9C2A21F5F9510 /* TerminalBitmapStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B014EED89B83BF5298D62150 /* TerminalBitmapStoreTests.swift */; };
 		8D4B0D8FC326433846DF22A5 /* TerminalSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97DB553DC0E154BE11A02DF7 /* TerminalSettingsView.swift */; };
 		8E9448E1E3308AB05354E247 /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = 2D701ED15CD54FE8E8DA9B7C /* THIRD_PARTY_NOTICES.md */; };
+		92290CED7968B0F668E2B9E8 /* HostileOutputTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D414A294B1066E965095E53B /* HostileOutputTests.swift */; };
 		97E7906EADBDA4B06D19BDEC /* TerminalLinkPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97D4E98D375B2622DC52060B /* TerminalLinkPolicyTests.swift */; };
 		9A6FB943B167EAFAC0AB1203 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 65745C7122D59DC4E912004B /* SettingsView.swift */; };
 		9AD9F7EB4BA1773C06F182BA /* TestWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42FEF40A281B59369C09A66C /* TestWindow.swift */; };
@@ -181,6 +182,7 @@
 		CAB6388C81B42EB5A956B2E3 /* ProfileValidation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileValidation.swift; sourceTree = "<group>"; };
 		CAC14DB92F7536C885C7FF80 /* TerminalAudioTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalAudioTests.swift; sourceTree = "<group>"; };
 		D3590E59B6F9BF63B872EC56 /* DrumTerminalView+Links.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DrumTerminalView+Links.swift"; sourceTree = "<group>"; };
+		D414A294B1066E965095E53B /* HostileOutputTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostileOutputTests.swift; sourceTree = "<group>"; };
 		D7C9E7AC853E40D7E1680BC9 /* AppearanceProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppearanceProfile.swift; sourceTree = "<group>"; };
 		DB1C43E7C928ED4D70DA96E9 /* TerminalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalView.swift; sourceTree = "<group>"; };
 		DC515F8757D3A683669DF85C /* TerminalSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSearch.swift; sourceTree = "<group>"; };
@@ -317,6 +319,7 @@
 				BE2F3126A8BBCD9C50526515 /* AppearanceProfileTests.swift */,
 				78AB83158C4E0C5D1EBC2C96 /* CapturePixels.swift */,
 				4F0959554B3B360303C0CF62 /* CRTSettingsTests.swift */,
+				D414A294B1066E965095E53B /* HostileOutputTests.swift */,
 				85FAF770720F6D537D64468C /* MainWindowTests.swift */,
 				E94CDB6AEA3ED1D91E8F8915 /* PerformanceRecorder.swift */,
 				EFF6B158ADD605F81D92383B /* RootReducedMotionTests.swift */,
@@ -483,6 +486,7 @@
 				352BBFBD09C874ACD6C1CF87 /* AppearanceProfileTests.swift in Sources */,
 				446C0F63D4A976932B39CE1A /* CRTSettingsTests.swift in Sources */,
 				0688C4FFB74219A1164B2B27 /* CapturePixels.swift in Sources */,
+				92290CED7968B0F668E2B9E8 /* HostileOutputTests.swift in Sources */,
 				EAF7E618842FA559DEFB111B /* MainWindowTests.swift in Sources */,
 				669CCA1F8BF66A47453A8BF1 /* PerformanceRecorder.swift in Sources */,
 				F25ADF42CA427EE53100F63B /* RootReducedMotionTests.swift in Sources */,
@@ -941,7 +945,7 @@
 			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 1.20.0;
+				minimumVersion = 1.21.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

@@ -4,7 +4,7 @@
 
 **SwiftTerm** — Miguel de Icaza and contributors. MIT License.
 [Source](https://github.com/migueldeicaza/SwiftTerm), pulled via Swift Package Manager.
-The resolved version is 1.20.0 at `5d14406844143538cd8f8851d2d8a67c1fe443e5`.
+The resolved version is 1.21.0 at `222bb3b8dfeeb64ebc37873f5564e5fd241fcbb5`.
 The complete copyright and permission notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which is also included in the app bundle.
 
 ## Bundled fonts (`Drum/Resources/Fonts/`)

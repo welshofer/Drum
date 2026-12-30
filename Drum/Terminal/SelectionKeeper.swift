@@ -28,6 +28,10 @@ import SwiftTerm
     /// What SwiftTerm reports meanwhile is only halfway there.
     private(set) var isCompleting = false
     private var isExact = false
+    /// SwiftTerm is busy with a click or a drag. The button can be up again by now.
+    private var isHandlingMouse = false
+    /// What SwiftTerm reported last goes on from what was selected.
+    private var goesOn = false
     private var watching: Task<Void, Never>?
     private var misses = 0
     /// Counts the selections, so that one can be told from the next.
@@ -67,20 +71,39 @@ import SwiftTerm
         isExact = false
     }
 
+    func duringMouse(_ handle: () -> Void) {
+        isHandlingMouse = true
+        handle()
+        isHandlingMouse = false
+    }
+
     /// Makes a new selection what it looks like, because SwiftTerm highlights
     /// other cells than it copies. Copy, Find and VoiceOver all go by the result.
     func complete() {
+        goesOn = false
         guard selection.active else { return gesture = nil }
         guard !isWriting, !isExact else { return }
         var reported: Ends = (selection.start, selection.end)
-        if let gesture, gesture.mode == selection.selectionMode, isMouseDown() {
-            // Dragging over characters moves only the end. The start is still ours.
-            if gesture.mode == .character, reported.start == gesture.completed.start { reported.start = gesture.reported.start }
+        let isAll = !isHandlingMouse && !isMouseDown() && reported.start == Position(col: 0, row: 0)
+            && reported.end.col == terminal.cols - 1 && terminal.bufferLine(atRow: reported.end.row + 1) == nil
+        // Everything else goes on from what is selected, also when the button is
+        // up and Drum has not heard of it yet.
+        if let gesture, gesture.mode == selection.selectionMode, !isAll {
+            goesOn = true
+            // Dragging moves only the end, except over words. The start is still ours.
+            if gesture.mode != .word, reported.start == gesture.completed.start { reported.start = gesture.reported.start }
+            // After a triple-click it goes by rows, and so does Shift, which can
+            // take the other end for the start.
+            if gesture.mode == .row {
+                if isHandlingMouse, reported.start == gesture.completed.end { reported.start = gesture.reported.start }
+                let isBackward = reported.end.row < reported.start.row
+                (reported.start.col, reported.end.col) = isBackward ? (terminal.cols - 1, 0) : (0, terminal.cols - 1)
+            }
             // While the mouse rests, SwiftTerm reports the same again and again. If
             // output has changed the lines since then, nobody has selected that.
             if reported == gesture.reported { return select(gesture.completed) }
         }
-        if !isMouseDown(), reported.start == Position(col: 0, row: 0), reported.end.col == terminal.cols - 1 {
+        if isAll {
             // Select All leaves behind how and where a double- or triple-click began.
             isCompleting = true
             selection.startSelection()
@@ -165,7 +188,7 @@ import SwiftTerm
     /// the screen, SwiftTerm keeps reporting the same one. Everything else makes
     /// it a new one.
     func selectionChanged() {
-        if selection.active, isWriting || isMouseDown() && isInItsPlace { return }
+        if selection.active, isWriting || goesOn && isInItsPlace { return }
         selected = nil
         misses = 0
         selections += 1

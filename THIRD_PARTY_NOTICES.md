@@ -5,9 +5,9 @@ replace the licenses or copyright notices of the components listed here.
 
 ## SwiftTerm
 
-Drum uses [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm), version 1.20.0,
-pinned at `5d14406844143538cd8f8851d2d8a67c1fe443e5` in `Package.resolved`.
-The complete upstream [license](https://github.com/migueldeicaza/SwiftTerm/blob/5d14406844143538cd8f8851d2d8a67c1fe443e5/LICENSE)
+Drum uses [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm), version 1.21.0,
+pinned at `222bb3b8dfeeb64ebc37873f5564e5fd241fcbb5` in `Package.resolved`.
+The complete upstream [license](https://github.com/migueldeicaza/SwiftTerm/blob/222bb3b8dfeeb64ebc37873f5564e5fd241fcbb5/LICENSE)
 is reproduced below without changes:
 
 ```text

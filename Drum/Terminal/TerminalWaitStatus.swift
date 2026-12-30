@@ -1,6 +1,6 @@
 import Foundation
 
-/// SwiftTerm 1.20.0 / 5d14406's forkpty path forwards the raw waitpid status.
+/// SwiftTerm 1.21.0 / 222bb3b's forkpty path forwards the raw waitpid status.
 /// Recheck LocalProcess.processTerminated when updating the dependency: its
 /// inactive Subprocess path instead forwards a decoded exit code.
 enum TerminalWaitStatus {
