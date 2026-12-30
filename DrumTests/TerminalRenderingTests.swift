@@ -460,6 +460,103 @@ struct TerminalRenderingTests {
         #expect(try await pixels(picture()) != pixels(plain))
     }
 
+    /// People look there before they open a link, so it has to be the right one.
+    @Test func theCRTPictureShowsWhereEachLinkLeads() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        host.attach(view)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        view.session = session
+        session.mirror.start(view: view)
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        var links = ["https://example.com/short", "https://example.com/other", "https://example.com/a/longer/one", "https://example.com/b"]
+        view.feed(text: "\u{1B}[?25l" + links.map { "\u{1B}]8;;\($0)\u{1B}\\link\u{1B}]8;;\u{1B}\\ " }.joined())
+        func command(_ isHeld: Bool) throws {
+            view.flagsChanged(with: try #require(NSEvent.keyEvent(with: .flagsChanged, location: .zero, modifierFlags: isHeld ? .command : [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 55)))
+        }
+        /// Whether the picture has become what the terminal shows.
+        func isUpToDate() async throws -> Bool {
+            try await waitUntil {
+                guard let image = session.mirror.image, let all = TerminalBitmapStore().capture(view, scale: session.mirror.scale, liveResize: false) else { return false }
+                return pixels(image) == pixels(all)
+            }
+        }
+        #expect(try await isUpToDate())
+        var (isHeld, looks) = (true, 0)
+        view.isCommandHeld = { looks += 1; return isHeld }
+        func point(at index: Int, column: CGFloat = 1.5) throws {
+            let place = CGPoint(x: (CGFloat(index) * 5 + column) * view.caretFrame.width, y: view.bounds.height - view.rowHeight / 2)
+            view.mouseMoved(with: try #require(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(place, to: nil), modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
+            #expect(view.subviews.compactMap { ($0 as? NSTextField)?.stringValue } == [links[index]])
+        }
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        try command(true)
+        for index in links.indices {
+            try point(at: index)
+            #expect(try await isUpToDate(), "\(links[index])")
+        }
+        // A program puts another address behind the same text, one that is hardly
+        // any shorter.
+        links[3] = "https://example.com/c"
+        output("\u{1B}[1;16H\u{1B}]8;;\(links[3])\u{1B}\\link\u{1B}]8;;\u{1B}\\")
+        try await Task.sleep(for: .milliseconds(500))
+        try point(at: 3, column: 2.5)
+        #expect(try await isUpToDate())
+        try await Task.sleep(for: .milliseconds(200))
+        let image = session.mirror.image
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(session.mirror.image === image, "Looking alone takes no picture")
+        // The pointer can be back before anyone has looked, with a picture taken in
+        // between. There are two of them, so it can come up again later.
+        try point(at: 0)
+        #expect(try await isUpToDate())
+        try await Task.sleep(for: .milliseconds(200))
+        try point(at: 1)
+        session.mirror.markDirty()
+        session.mirror.refresh()
+        try point(at: 0)
+        for row in 5...7 {
+            output("\u{1B}[\(row)Hmore")
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(try await isUpToDate(), "\(row)")
+        }
+        // Not while a program is in the middle of its picture, even if the scroll
+        // bar keeps the clock awake.
+        session.mirror.noteScrollActivity()
+        session.mirror.refresh()
+        output("\u{1B}[?2026h\u{1B}[5Hhalf")
+        let before = session.mirror.image
+        try point(at: 2)
+        try await Task.sleep(for: .milliseconds(100))
+        session.mirror.refresh()
+        #expect(session.mirror.image === before || !view.getTerminal().synchronizedOutputActive)
+        output("\u{1B}[?2026l")
+        #expect(try await isUpToDate())
+        try command(false)
+        #expect(!view.subviews.contains { $0 is NSTextField })
+        #expect(try await isUpToDate())
+        // SwiftTerm does not hear of it when someone lets go in the find bar or in
+        // another app.
+        for isEnabled in [true, false] {
+            session.setCRTEnabled(isEnabled)
+            (isHeld, looks) = (true, 0)
+            try command(true)
+            try point(at: 1)
+            #expect(try await waitUntil { looks > 0 })
+            isHeld = false
+            #expect(try await waitUntil { !view.subviews.contains { $0 is NSTextField } }, "CRT effect \(isEnabled)")
+            if isEnabled { #expect(try await isUpToDate()) }
+        }
+    }
+
     /// SwiftTerm has a thin view of its own for that. The picture gets one as well.
     @Test func theCRTPictureShowsAProgramsProgress() async throws {
         let domain = "drum.progress.tests.\(UUID().uuidString)"
