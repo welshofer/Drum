@@ -397,16 +397,16 @@ func stalls(_ arguments: [String]) async throws {
     var times: [Double] = []
     for _ in 0..<(Int(arguments[1]) ?? 50) {
         let watch = Task.detached { [pid = s.pid] in
-            try await Task.sleep(for: .milliseconds(500))
+            try await Task.sleep(for: .seconds(1))
             let before = try usage(pid).cpu
             try await Task.sleep(for: .milliseconds(200))
             print("cpu while it stood still: \(Int((try usage(pid).cpu - before) / 0.2 * 100))%")
             let text = try run("/usr/bin/sample", ["\(pid)", "1", "-mayDie"], quiet: true)
-            print(text.components(separatedBy: "Call graph:").last!.split(separator: "\n").prefix(130).map { $0.prefix(210) }.joined(separator: "\n"))
+            print(text.components(separatedBy: "Call graph:").last!.split(separator: "\n").prefix(60).map { $0.prefix(210) }.joined(separator: "\n"))
         }
         let got = try s.ask("colour 8000000")
         times.append(got[0])
-        if got[0] > 0.6 { print("took \(short(got[0])) s: longest wait \(short(got[3])) s at byte \(Int(got[4])), last answer after \(short(got[5])) s") }
+        if got[0] > 1 { print("took \(short(got[0])) s: longest wait \(short(got[3])) s at byte \(Int(got[4])), last answer after \(short(got[5])) s") }
         watch.cancel()
         _ = try? await watch.value
     }
