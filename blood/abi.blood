@@ -342,7 +342,7 @@ pub fn abi_can(h: u64, name: [u8]) -> bool { std.hot.with_box<App, bool>(h) { a 
 pub fn abi_is(h: u64, name: [u8]) -> bool {
     std.hot.with_box<App, bool>(h) { a =>
         match utf8(name) { "option_as_meta" => a.meta, "find" => a.pane.find.open, "find_low" => a.find_is_low(), "running" => a.shell.running, "busy" => a.busy, "quitting" => !(a.quit is .No)
-            "program_mouse" => a.pane.term.modes().mouse_tracking != .None, "link" => a.pane.hover.is_some(), _ => false }
+            "program_mouse" => a.pane.term.modes().mouse_tracking != .None, "link" => a.pane.hover.is_some(), "kitty" => !a.pane.term.kitty_flags().is_empty(), _ => false }
     }
 }
 

@@ -186,6 +186,20 @@ test "the address shown is the one a click would open, and goes when command doe
     }
 }
 
+test "composed text leaves no trace in the keys after it" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.compose("´", 1)
+        assert a.pane.key_context(true).composing
+        a.insert("é", 0.0)
+        assert !a.pane.key_context(true).composing
+        a.compose("´", 1)
+        a.compose("", 0)
+        assert !a.pane.key_context(true).composing
+        App.finish(move a)
+    }
+}
+
 test "key clicks follow the keyboard and never a shortcut" {
     provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
         let a = app("/bin/sh")

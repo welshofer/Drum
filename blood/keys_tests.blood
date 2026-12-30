@@ -46,7 +46,7 @@ test "named keys use the encodings programs expect" {
     ] { assert sent(t, fixed(code, 0)) == want }
     assert sent(t, fixed(48, MOD_SHIFT)) == "\u{1B}[Z"
     assert sent(t, fixed(124, MOD_CTRL)) == "\u{1B}[1;5C"
-    assert sent(t, fixed(123, MOD_OPTION)) == "\u{1B}[1;3D"
+    assert sent(t, fixed(123, MOD_OPTION)) == "\u{1B}b"
     assert sent(t, fixed(51, MOD_OPTION)) == "\u{1B}\u{7F}"
     t.feed_str("\u{1B}[?1h")
     assert sent(t, fixed(126, 0)) == "\u{1B}OA"
@@ -87,10 +87,25 @@ test "control works in every layout" {
     assert sent(t, KeyPress { base: "c", shifted: "c", ..russian }) == "\u{1B}[99;5u"
 }
 
+priv fn arrows(t: vt.Terminal, mods: u32) -> str { "${sent(t, fixed(123, mods))} ${sent(t, fixed(124, mods))} ${sent(t, fixed(117, mods))}" }
+
+test "option moves and deletes by word in the shell, and control-delete deletes" {
+    let t = vt.Terminal.new(24, 80)
+    assert arrows(t, MOD_OPTION) == "\u{1B}b \u{1B}f \u{1B}d" && arrows(t, MOD_OPTION | MOD_CAPS) == arrows(t, MOD_OPTION)
+    assert arrows(t, MOD_OPTION | MOD_SHIFT) == "\u{1B}[1;4D \u{1B}[1;4C \u{1B}[3;4~"
+    assert arrows(t, 0) == "\u{1B}[D \u{1B}[C \u{1B}[3~"
+    assert sent(t, fixed(51, MOD_CTRL)) == "\u{7F}" && sent(t, fixed(51, MOD_CTRL | MOD_SHIFT)) == "\u{7F}"
+    assert sent(t, fixed(51, MOD_CTRL | MOD_OPTION)) == "\u{1B}\u{7F}"
+    for change in ["\u{1B}[?1049h", "\u{1B}[?1049l\u{1B}[>1u"] {
+        t.feed_str(change)
+        assert arrows(t, MOD_OPTION) == "\u{1B}[1;3D \u{1B}[1;3C \u{1B}[3;3~"
+    }
+}
+
 test "keys that type nothing act as meta whichever way option is set" {
     let t = vt.Terminal.new(24, 80)
     let at = KeyContext { modes: t.modes(), kitty: t.kitty_flags(), meta: false }
-    for (code, want) in [(123u32, "\u{1B}[1;3D"), (51, "\u{1B}\u{7F}"), (36, "\u{1B}\r")] {
+    for (code, want) in [(126u32, "\u{1B}[1;3A"), (51, "\u{1B}\u{7F}"), (36, "\u{1B}\r")] {
         match fixed(code, MOD_OPTION).route(at) {
             .Encode(ev) => { assert t.encode_key(ev, .Both).into_str_lossy() == want },
             _ => { assert false },

@@ -2,7 +2,7 @@
 
 This is the Swift app's feature list, taken from its source and tests as well as its README, with
 each item's place in the Blood version and what checks it. It matches the Swift app at commit
-`00be0f5` (December 29, 2026).
+`64a0536` (December 29, 2026).
 
 **Checked by** names a test file (`blood test`, which runs on Linux and macOS and starts real
 shells) or **Mac**, the checks in `tests/Checks.m` (`blood run -- --test`), which need a real
@@ -39,9 +39,9 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
 
 | Feature | Here | Checked by |
 | --- | --- | --- |
-| Control, Option as Meta, function, arrow, page and keypad keys; application modes; kitty keyboard protocol; Control works in any layout | `keys`, `vt` | keys |
+| Control, Option as Meta, function, arrow, page and keypad keys; application modes; kitty keyboard protocol; Control works in any layout; ⌃⏎ opens the menu | `keys`, `vt` | keys |
 | ⌘⌥O switches Option between Meta and accents, and the choice is saved | `keys`, `store`, menu | app, form |
-| ⌘← and ⌘→ to the ends of the line, ⌘Delete clears it, ⌥← and ⌥→ by word | `keys` | keys |
+| ⌘← and ⌘→ to the ends of the line, ⌘Delete clears it, ⌥← and ⌥→ by word, ⌥⌦ deletes one | `keys` | keys |
 | ⌘Home, ⌘End, ⌘Page Up, ⌘Page Down scroll the history | `form`, menu | form, Mac |
 | Input methods: composed text drawn in place, committed once, candidate window at the caret | `app`, `mac/TerminalView.m` | keys, picture, Mac; **by eye** with a real Japanese or Chinese keyboard |
 | Select by character, word, bracketed expression and line; shift-click; past the edge | `select`, `mouse` | select, mouse |

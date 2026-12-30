@@ -101,6 +101,7 @@ pub fn KeyPress.route(k: KeyPress, at: KeyContext) -> KeyRoute {
         return if option || k.has(MOD_CTRL) || k.has(MOD_SHIFT) { .Ignore } else { k.line_key(at) }
     }
     if named.is_none() && k.control(at) is .Some(c) { return .Bytes(c) }
+    if k.word_key(at) is .Some(c) { return .Bytes(c) }
     if named is .Some(key) {
         let shaped = k.key_mods(true)
         if (key is .PageUp || key is .PageDown) && at.modes.screen is .Primary && !at.modes.app_cursor
@@ -129,6 +130,17 @@ priv fn KeyPress.line_key(k: KeyPress, at: KeyContext) -> KeyRoute {
     if key is .Backspace { return .Bytes("\u{15}") }
     if at.modes.screen is .Primary { return .Bytes(if key is .Left { "\u{01}" } else { "\u{05}" }) }
     .Encode(vt.KeyEvent { key: if key is .Left { .Home } else { .End }, mods: vt.KeyMods {}, action: k.action })
+}
+
+/// ⌥← and ⌥→ go by words there, and ⌥⌦ deletes one. Shells know that as Escape and a letter; of
+/// the sequences for the keys themselves they would keep ";3D" as text. Full-screen programs do
+/// know those, and tmux often changes panes with them. ⌃⌫ is what Delete is alone.
+priv fn KeyPress.word_key(k: KeyPress, at: KeyContext) -> Option<str> {
+    if !at.kitty.is_empty() { return .None }
+    let held = k.mods & (MOD_CTRL | MOD_OPTION | MOD_COMMAND)
+    if k.code == 51 && held == MOD_CTRL { return .Some("\u{7F}") }
+    if held != MOD_OPTION || k.has(MOD_SHIFT) || !(at.modes.screen is .Primary) { return .None }
+    match k.code { 123 => .Some("\u{1B}b"), 124 => .Some("\u{1B}f"), 117 => .Some("\u{1B}d"), _ => .None }
 }
 
 priv fn ascii(s: str) -> Option<u8> { if s.len() == 1 && s.byte(0) < 0x80 { .Some(s.byte(0)) } else { .None } }

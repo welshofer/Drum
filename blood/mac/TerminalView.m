@@ -216,6 +216,17 @@ static uint32_t Mods(NSEventModifierFlags f) {
     [_core settle];
 }
 
+/// ⌃⏎ opens the menu, as everywhere on the Mac, unless a program asked to know the keys
+/// themselves. A Korean syllable that isn't finished would be lost there, so it still opens then.
+- (void)contextMenuKeyDown:(NSEvent *)event {
+    const NSEventModifierFlags held = NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift;
+    if (event.keyCode == 36 && (event.modifierFlags & held) == NSEventModifierFlagControl && !_marked.length && [_core is:@"kitty"]) {
+        [self keyDown:event];
+    } else {
+        [super contextMenuKeyDown:event];
+    }
+}
+
 - (void)keyUp:(NSEvent *)event {
     [self send:event action:2];
     [_core settle];
