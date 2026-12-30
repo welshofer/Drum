@@ -151,6 +151,7 @@ pub fn abi_set(h: u64, now: f64, what: [u8], on: bool) {
             match utf8(what) {
                 "active" => a.activate(on),
                 "focus" => a.focus(on, now),
+                "command" => a.hold_command(on, now),
                 "visible" => a.visible = on,
                 "resizing" => {
                     a.pane.resizing = on

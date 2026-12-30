@@ -281,6 +281,8 @@ pub fn App.read(mut a: App, now: f64) -> bool needs { std.sys.Fs, pty.PtySys, st
     }
     if buf.len() > 0 {
         a.pane.feed(buf.view_of(), now)
+        // The link under a still pointer can be another one now, and people look before they click.
+        if a.pane.mouse.command { a.pane.look_for_link(a.place.home, a.cwd(), now) }
         a.heed()
         a.watch_for_secrets()
         a.look_by(now + LOOK_SOON)
@@ -468,7 +470,12 @@ pub fn App.modifier(mut a: App, code: u32, mods: u32, now: f64) needs { std.sys.
         a.pane.outbox.push_bytes(a.pane.term.encode_key(e, .Both).view_of())
         a.flush()
     }
-    a.pane.mouse.command = mods & MOD_COMMAND != 0
+    a.hold_command(mods & MOD_COMMAND != 0, now)
+}
+
+/// Command is held or let go, which can happen while something else has the keyboard.
+pub fn App.hold_command(mut a: App, on: bool, now: f64) needs { std.sys.Fs } {
+    a.pane.mouse.command = on
     a.pane.look_for_link(a.place.home, a.cwd(), now)
 }
 

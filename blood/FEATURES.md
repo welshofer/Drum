@@ -2,7 +2,7 @@
 
 This is the Swift app's feature list, taken from its source and tests as well as its README, with
 each item's place in the Blood version and what checks it. It matches the Swift app at commit
-`1151e89` (December 29, 2026).
+`00be0f5` (December 29, 2026).
 
 **Checked by** names a test file (`blood test`, which runs on Linux and macOS and starts real
 shells) or **Mac**, the checks in `tests/Checks.m` (`blood run -- --test`), which need a real
@@ -50,7 +50,7 @@ window, Metal, Core Text and AVFoundation. **By eye** means a person still has t
 | Mouse reporting to programs, Shift to override unless the program asks for it; wheel in full-screen programs | `mouse` | mouse |
 | Click to move the cursor at a prompt (OSC 133) | `prompt`, `mouse` | prompt, mouse |
 | Pointer lands on the character you see through the curve and wobble | `tube` | tube, against CRT.metal's own arithmetic |
-| ⌘-hover shows a link and its real destination, ⌘-click opens it | `links`, `mouse`, `picture` | links, mouse, picture |
+| ⌘-hover shows a link and its real destination, kept true while output changes it and gone when ⌘ is let go anywhere; ⌘-click opens it | `links`, `mouse`, `picture` | links, mouse, picture, app, Mac |
 | Web links open; files and other schemes ask with the whole address; script links are refused | `place` | place, app |
 | Programs can't read the clipboard; writing is opt-in, bounded and must be text | `place` | place, app |
 | Find: next, previous, match case, whole word, regular expression; counts; starts with the selection; moves off the match | `find`, `mac/FindBar.m` | find, app, Mac |

@@ -143,6 +143,21 @@ int main(void) {
         Type(view, @"printf 'drum-%s\\n' check; printf '\\033]0;from the shell\\007'\r");
         Check(Until(^BOOL { return [text() containsString:@"drum-check"]; }), @"typed keys reach the shell and its answer comes back");
         Check(Until(^BOOL { return [app.window.title isEqual:@"from the shell"]; }), @"the shell names the window");
+        // Where a link leads, until Command is let go somewhere else.
+        Type(view, @"clear; printf '\\033[H\\033]8;;https://example.com/a\\033\\\\link here\\033]8;;\\033\\\\\\n'\r");
+        Until(^BOOL { return [text() containsString:@"link here"]; });
+        NSEvent *(^flags)(NSEventModifierFlags) = ^(NSEventModifierFlags held) {
+            return [NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:held timestamp:DRMNow() windowNumber:app.window.windowNumber
+                context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:55];
+        };
+        NSPoint overLink = [view convertPoint:NSMakePoint(50, 33) toView:nil];
+        [view mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:overLink modifierFlags:NSEventModifierFlagCommand timestamp:DRMNow()
+            windowNumber:app.window.windowNumber context:nil eventNumber:0 clickCount:0 pressure:0]];
+        BOOL shown = [core is:@"link"];
+        [app.window makeFirstResponder:nil];
+        [NSApp postEvent:flags(0) atStart:NO];
+        Check(shown && Until(^BOOL { return ![core is:@"link"]; }), @"a link shows where it leads until Command is let go, even elsewhere");
+        [app.window makeFirstResponder:view];
         Type(view, @"clear; ls -G /; printf '\\033[1mbold\\033[0m \\033[3mitalic\\033[0m \\033[4:3mcurly\\033[0m ╭─╮ 漢字 😀\\n'\r");
         Until(^BOOL { return [text() containsString:@"curly"]; });
         Wait(0.3);

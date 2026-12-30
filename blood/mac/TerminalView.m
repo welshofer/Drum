@@ -23,6 +23,7 @@ static uint32_t Mods(NSEventModifierFlags f) {
     NSString *_accessText;
     uint64_t _accessRevision;
     NSArray *_observers;
+    id _monitor;
 }
 
 - (nullable instancetype)initWithCore:(DRMCore *)core error:(NSError **)error {
@@ -80,6 +81,8 @@ static uint32_t Mods(NSEventModifierFlags f) {
     [_link invalidate];
     _link = nil;
     for (id o in _observers) [NSNotificationCenter.defaultCenter removeObserver:o];
+    if (_monitor) [NSEvent removeMonitor:_monitor];
+    _monitor = nil;
     NSWindow *window = self.window;
     if (!window) return;
     _link = [self displayLinkWithTarget:self selector:@selector(frame:)];
@@ -95,6 +98,11 @@ static uint32_t Mods(NSEventModifierFlags f) {
         [center addObserverForName:NSWindowDidResignKeyNotification object:window queue:nil usingBlock:key],
         [center addObserverForName:NSWindowDidChangeOcclusionStateNotification object:window queue:nil usingBlock:seen],
     ];
+    // Command can be let go in the find bar or in Settings, where this view doesn't hear of it.
+    _monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskFlagsChanged handler:^NSEvent *(NSEvent *event) {
+        if (!(event.modifierFlags & NSEventModifierFlagCommand)) [view leaveLink];
+        return event;
+    }];
     [self refont];
     [self seenChanged];
 }
@@ -268,6 +276,12 @@ static uint32_t Mods(NSEventModifierFlags f) {
     return menu;
 }
 
+/// The pointer went elsewhere, or Command was let go.
+- (void)leaveLink {
+    if ([_core is:@"link"]) [_core set:@"command" on:NO];
+}
+- (void)mouseExited:(NSEvent *)event { [self leaveLink]; }
+
 - (void)pointAt { [([_core is:@"link"] ? NSCursor.pointingHandCursor : NSCursor.IBeamCursor) set]; }
 
 - (void)mouseDown:(NSEvent *)event {
@@ -301,7 +315,7 @@ static uint32_t Mods(NSEventModifierFlags f) {
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     for (NSTrackingArea *area in self.trackingAreas) [self removeTrackingArea:area];
-    NSTrackingAreaOptions options = NSTrackingMouseMoved | NSTrackingCursorUpdate | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+    NSTrackingAreaOptions options = NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited | NSTrackingCursorUpdate | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:self userInfo:nil]];
 }
 

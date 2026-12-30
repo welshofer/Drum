@@ -106,7 +106,11 @@
 - (void)motionChanged { [_core set:@"reduce_motion" on:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion]; }
 - (void)caretSettingChanged { [_core set:@"still_caret" on:AXPrefersNonBlinkingTextInsertionIndicator()]; }
 - (void)applicationDidBecomeActive:(NSNotification *)note { [_core set:@"active" on:YES]; }
-- (void)applicationWillResignActive:(NSNotification *)note { [_core set:@"active" on:NO]; }
+- (void)applicationWillResignActive:(NSNotification *)note {
+    [_core set:@"active" on:NO];
+    // Another app hears of it when Command-Tab ends.
+    [_core set:@"command" on:NO];
+}
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return _window != nil; }
 - (BOOL)applicationSupportsSecureRestorableState:(NSApplication *)app { return YES; }
 

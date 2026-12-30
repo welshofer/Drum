@@ -167,6 +167,25 @@ test "titles, bells, clipboard and links obey their rules" {
     }
 }
 
+test "the address shown is the one a click would open, and goes when command does" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.arrange(Size { w: 456.0, h: 340.0 }, 1.0, Cell { w: 10, h: 20 })
+        a.power(true, 0.0)
+        a.pane.set_crt(Crt { enabled: false })
+        a.insert("printf '\\033[2J\\033[H\\033]8;;https://e.com/a\\033\\\\link\\033]8;;\\033\\\\\\n'; read x; printf '\\033[H\\033]8;;https://e.com/b\\033\\\\link\\033]8;;\\033\\\\\\n'; echo done\n", 0.0)
+        assert until(mut a, "link", 0.0)
+        let _ = a.pointer(Pointer { motion: .Move, press: .Left, clicks: 0, at: Point { x: 45.0, y: 30.0 }, mods: MOD_COMMAND, now: 0.0 })
+        assert (a.pane.hover.clone() ?? Link { target: "", cells: [] }).target == "https://e.com/a"
+        a.insert("\n", 0.0)
+        assert until(mut a, "done", 0.0)
+        assert (a.pane.hover.clone() ?? Link { target: "", cells: [] }).target == "https://e.com/b"
+        a.hold_command(false, 0.0)
+        assert a.pane.hover.is_none()
+        App.finish(move a)
+    }
+}
+
 test "key clicks follow the keyboard and never a shortcut" {
     provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
         let a = app("/bin/sh")

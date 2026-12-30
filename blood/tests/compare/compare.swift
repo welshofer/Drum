@@ -240,6 +240,14 @@ struct Samples {
 /// With DRUM_COMPARE_DETAILS set, where the memory goes is printed too.
 let details = ProcessInfo.processInfo.environment["DRUM_COMPARE_DETAILS"] != nil
 
+extension Samples {
+    /// Some of an app's drawing is done for it by the window server, so the two are also added up.
+    mutating func cpu(_ when: String, _ name: String, _ app: Double, _ server: Double) {
+        add("CPU, \(when), app and window server, %", name, app + server)
+        add("CPU, \(when), app alone, %", name, app)
+    }
+}
+
 func rest(_ seconds: Double) async throws { try await Task.sleep(for: .seconds(seconds)) }
 
 func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: inout Samples) async throws {
@@ -252,11 +260,9 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
     samples.add("Memory after launch, MB", name, try usage(s.pid).footprint)
     if details { print("\n== \(name) after launch\n" + (try run("/usr/bin/footprint", ["\(s.pid)"], quiet: true))) }
     var (app, server) = try await s.busy { try await rest(6) }
-    samples.add("CPU, at a prompt with wobble, %", name, app)
-    samples.add("CPU of the window server at a prompt with wobble, %", name, server)
+    samples.cpu("at a prompt with wobble", name, app, server)
     (app, server) = try await s.busy { _ = try s.ask("dashboard 6") }
-    samples.add("CPU, 30 full screens a second with wobble, %", name, app)
-    samples.add("CPU of the window server, 30 full screens a second, %", name, server)
+    samples.cpu("30 full screens a second with wobble", name, app, server)
     let before = try usage(s.pid).cpu
     // Asked now, because a window can still be settling when the shell starts.
     let plain = try s.ask("plain 16000000")
@@ -274,8 +280,7 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
     s = try await Session(bundle, folder: folder, settings: ["crt.v3": "{\"animated\":false}", "scrollback": long])
     try await rest(4)
     (app, server) = try await s.busy { try await rest(6) }
-    samples.add("CPU, at a prompt without wobble, %", name, app)
-    samples.add("CPU of the window server at a prompt without wobble, %", name, server)
+    samples.cpu("at a prompt without wobble", name, app, server)
     samples.add("Plain output, 16 MB, 10,000 lines kept, s", name, try s.ask("plain 16000000")[0])
     _ = try s.ask("colour 8000000")
     try await rest(3)
@@ -287,8 +292,7 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
     try await rest(4)
     samples.add("Memory after launch, CRT off, MB", name, try usage(s.pid).footprint)
     (app, server) = try await s.busy { try await rest(6) }
-    samples.add("CPU, at a prompt with CRT off, %", name, app)
-    samples.add("CPU of the window server at a prompt with CRT off, %", name, server)
+    samples.cpu("at a prompt with CRT off", name, app, server)
     samples.add("Plain output, 16 MB, CRT off, s", name, try s.ask("plain 16000000")[0])
     try await s.end()
 }
