@@ -1,6 +1,8 @@
 #import "App.h"
 #import <Accessibility/Accessibility.h>
 #import <Carbon/Carbon.h>
+#import <poll.h>
+#import <sys/ioctl.h>
 #import <fcntl.h>
 #import <unistd.h>
 #import "FindBar.h"
@@ -232,7 +234,38 @@
     if (kill(pid, 0) != 0) dispatch_async(dispatch_get_main_queue(), ^{ [app read]; });
 }
 
+static double LastEvent;
+static BOOL Stuck;
+- (void)probe {
+    double quiet = DRMNow() - LastEvent;
+    if (quiet < 0.05 || !_core.app) return;
+    int fd = drum_fd(_core.app);
+    struct pollfd p = {fd, POLLIN, 0};
+    int polled = poll(&p, 1, 0);
+    fd_set set; FD_ZERO(&set); FD_SET(fd, &set);
+    struct timeval none = {0, 0};
+    int selected = select(fd + 1, &set, NULL, NULL, &none);
+    int queued = -1, out = -1;
+    ioctl(fd, FIONREAD, &queued);
+    ioctl(fd, TIOCOUTQ, &out);
+    if ((polled > 0 || selected > 0 || queued > 0) && !Stuck) {
+        Stuck = YES;
+        FILE *f = fopen("/tmp/drum-probe.txt", "a");
+        fprintf(f, "quiet %.3f poll %d (%x) select %d fionread %d outq %d\n", quiet, polled, p.revents, selected, queued, out);
+        fclose(f);
+    }
+    if (quiet > 0.6 && Stuck) {
+        double before = LastEvent;
+        [self read];
+        FILE *f = fopen("/tmp/drum-probe.txt", "a");
+        fprintf(f, "  read by hand after %.3f\n", DRMNow() - before);
+        fclose(f);
+    }
+}
+
 - (void)read {
+    LastEvent = DRMNow();
+    Stuck = NO;
     if (!_core.app) return;
     drum_read(_core.app, DRMNow());
     [_core settle];

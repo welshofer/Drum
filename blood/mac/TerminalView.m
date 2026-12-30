@@ -12,6 +12,7 @@ static uint32_t Mods(NSEventModifierFlags f) {
         | (f & NSEventModifierFlagCapsLock ? CapsLock : 0);
 }
 
+#pragma clang diagnostic ignored "-Wundeclared-selector"
 @implementation DRMTerminalView {
     DRMCore *_core;
     DRMRenderer *_renderer;
@@ -153,6 +154,7 @@ static uint32_t Mods(NSEventModifierFlags f) {
 }
 
 - (void)frame:(CADisplayLink *)link {
+    [NSApp.delegate performSelector:@selector(probe)];
     double now = DRMNow();
     drum_tick(_core.app, now);
     if (drum_next(_core.app, now) == 0) [_renderer drawAt:now];
