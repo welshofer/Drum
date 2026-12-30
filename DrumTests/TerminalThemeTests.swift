@@ -67,6 +67,29 @@ struct TerminalThemeTests {
         }
     }
 
+    /// The VT220 showed × as Œ, and a no-break space as a small "A0".
+    @Test func charactersThatTheVT220DidNotHaveAreRight() throws {
+        let font = TerminalTheme.font(for: .glassTTY, size: 20)
+        func isFromAnotherFont(_ character: Character) throws -> Bool {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(character), attributes: [.font: font]))
+            let run = try #require((CTLineGetGlyphRuns(line) as? [CTRun])?.first)
+            return ((CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as? NSFont)?.fontName != font.fontName
+        }
+        let latin = (0x21...0xFF).filter { !(0x7F...0x9F).contains($0) }.compactMap(Unicode.Scalar.init).map(Character.init)
+        #expect(try String(latin.filter(isFromAnotherFont)) == "\u{A0}¤¦¨¬®¯´¸¾Ð×ÝÞð÷ýþÿ")
+        #expect(try !isFromAnotherFont("ж"), "Russian is part of it")
+    }
+
+    @Test @MainActor func aNoBreakSpaceLooksLikeAnyOther() throws {
+        let pictures = try ["10 000 km", "10\u{A0}000\u{A0}km"].map { text in
+            let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+            TerminalTheme(font: TerminalTheme.font(for: .glassTTY, size: 20), phosphor: .p4White).apply(to: view, previous: nil)
+            view.feed(text: "\u{1B}[?25l" + text)
+            return CapturePixels.rgba(try #require(TerminalBitmapStore().capture(view, scale: 2, liveResize: false)))
+        }
+        #expect(pictures[0] == pictures[1])
+    }
+
     @Test func bundledFontsResolveOrFallBack() {
         // In the test host the bundled fonts are registered via ATSApplicationFontsPath;
         // either way the theme must always hand back a usable font.

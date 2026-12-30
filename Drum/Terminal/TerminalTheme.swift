@@ -23,11 +23,18 @@ struct TerminalTheme: Equatable {
     }
 
     static func font(for choice: TerminalFontChoice, size: Double) -> NSFont {
-        if let name = choice.postScriptName, let font = NSFont(name: name, size: size) {
-            return font
+        guard let name = choice.postScriptName, let font = NSFont(name: name, size: size) else {
+            return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         }
-        return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        guard choice == .glassTTY else { return font }
+        let characters = font.coveredCharacterSet.subtracting(vt220Differs)
+        return NSFont(descriptor: font.fontDescriptor.addingAttributes([.characterSet: characters]), size: size) ?? font
     }
+
+    /// The VT220 had other characters in these places, or none, and so does its
+    /// font: Œ for ×, and a small "A0" for a no-break space. Without them, macOS
+    /// takes the right ones from another font.
+    private static let vt220Differs = CharacterSet(charactersIn: "\u{A0}¤¦¨¬®¯´¸¾Ð×ÝÞð÷ýþÿ")
 
     /// Brightness for the 16 ANSI slots. Coloured output (prompts, Claude
     /// Code's UI) is most of what is on screen, so the floor is high: hues
