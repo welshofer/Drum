@@ -13,7 +13,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable instancetype)initWithCore:(DRMCore *)core error:(NSError **)error;
 - (void)attach:(CAMetalLayer *)layer;
 /// Draw what `drum_draw` prepared.
-- (void)drawAt:(double)now;
+/// YES when it had to wait: the next frame is best left out, so that the display catches up.
+- (BOOL)drawAt:(double)now;
 /// The same frame as an image, for tests.
 - (nullable NSBitmapImageRep *)snapshotOf:(CGSize)pixels at:(double)now;
 @end

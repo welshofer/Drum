@@ -24,6 +24,7 @@ static uint32_t Mods(NSEventModifierFlags f) {
     uint64_t _accessRevision;
     NSArray *_observers;
     id _monitor;
+    BOOL _crowded;
 }
 
 - (nullable instancetype)initWithCore:(DRMCore *)core error:(NSError **)error {
@@ -153,9 +154,15 @@ static uint32_t Mods(NSEventModifierFlags f) {
 }
 
 - (void)frame:(CADisplayLink *)link {
+    // After a hiccup every frame would wait for the display until the next one was due, and that
+    // leaves the main thread no time for the shell. One frame less, and nothing waits any more.
+    if (_crowded) {
+        _crowded = NO;
+        return;
+    }
     double now = DRMNow();
     drum_tick(_core.app, now);
-    if (drum_next(_core.app, now) == 0) [_renderer drawAt:now];
+    if (drum_next(_core.app, now) == 0) _crowded = [_renderer drawAt:now];
     [_core settle];
 }
 

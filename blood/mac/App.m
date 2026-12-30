@@ -5,7 +5,6 @@
 #import <unistd.h>
 #import "FindBar.h"
 #import "Form.h"
-#import "Listener.h"
 #import "Sound.h"
 #import "TerminalView.h"
 
@@ -14,8 +13,7 @@
     DRMSound *_sound;
     DRMFindBar *_find;
     NSWindow *_settings;
-    DRMListener *_output;
-    dispatch_source_t _exit;
+    dispatch_source_t _output, _exit;
     BOOL _secret, _mayEnd;
 }
 
@@ -218,8 +216,14 @@
     pid_t pid = (pid_t)drum_pid(_core.app);
     if (fd < 0 || pid <= 0) return;
     fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+    // A copy of its own, so the source never watches a number Blood has closed.
+    int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (copy < 0) return;
     __weak DRMApp *app = self;
-    _output = [[DRMListener alloc] initWithTerminal:fd heard:^{ [app read]; }];
+    _output = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)copy, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(_output, ^{ [app read]; });
+    dispatch_source_set_cancel_handler(_output, ^{ close(copy); });
+    dispatch_resume(_output);
     // A job left in the background can hold the terminal open after the shell has gone.
     _exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
     dispatch_source_set_event_handler(_exit, ^{ [app read]; });
@@ -236,7 +240,7 @@
 }
 
 - (void)stopReading {
-    [_output stop];
+    if (_output) dispatch_source_cancel(_output);
     _output = nil;
 }
 

@@ -5,6 +5,9 @@
 enum { QuadFloats = 16, UniformFloats = 28, MaxRows = 1000 };
 enum { FrameQuads = 1, FrameGlow = 2, FrameDark = 4 };
 
+/// Longer than this for somewhere to draw means that every frame is still on its way to the display.
+static const double Crowded = 0.004;
+
 @implementation DRMRenderer {
     DRMCore *_core;
     CAMetalLayer *_layer;
@@ -239,9 +242,11 @@ enum { FrameQuads = 1, FrameGlow = 2, FrameDark = 4 };
     [self screen:_glassPass work:work from:glass ? _tube : _picture into:target uniforms:uniforms at:now];
 }
 
-- (void)drawAt:(double)now {
+- (BOOL)drawAt:(double)now {
+    double asked = DRMNow();
     id<CAMetalDrawable> drawable = [_layer nextDrawable];
-    if (!drawable) return;
+    BOOL crowded = DRMNow() - asked > Crowded;
+    if (!drawable) return crowded;
     id<MTLCommandBuffer> work = [_queue commandBuffer];
     [self render:work into:drawable.texture at:now];
     if (_layer.presentsWithTransaction) {
@@ -252,6 +257,7 @@ enum { FrameQuads = 1, FrameGlow = 2, FrameDark = 4 };
         [work presentDrawable:drawable];
         [work commit];
     }
+    return crowded;
 }
 
 - (nullable NSBitmapImageRep *)snapshotOf:(CGSize)size at:(double)now {
