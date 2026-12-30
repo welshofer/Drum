@@ -11,8 +11,7 @@ struct TerminalAccessibilityTests {
         view.feed(text: "Inherited AX probe: café 界 e\u{301} 😀")
         let host = TerminalHostView(frame: view.bounds)
         host.attach(view)
-        let window = NSWindow(contentRect: view.bounds, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(contentRect: view.bounds, styleMask: .titled, backing: .buffered, defer: false)
         window.contentView = host
         defer { window.orderOut(nil) }
         window.makeKeyAndOrderFront(nil)
@@ -262,10 +261,9 @@ struct TerminalAccessibilityTests {
 @MainActor private final class AXFixture {
     let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
     let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
-    let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
-                          styleMask: [.titled], backing: .buffered, defer: false)
+    let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
+                            styleMask: .titled, backing: .buffered, defer: false)
     init() {
-        window.isReleasedWhenClosed = false
         window.title = "Drum AX fixture \(UUID().uuidString)"
         host.attach(view)
         window.contentView = host

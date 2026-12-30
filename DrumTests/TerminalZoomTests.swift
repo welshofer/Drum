@@ -122,9 +122,7 @@ struct TerminalZoomTests {
         // Own a harmless test process; prevent the production login-shell path.
         state.terminal.shutdown()
         let view = state.terminal.view
-        let window = NSPanel(contentRect: CGRect(x: 100, y: 100, width: 800, height: 300),
-                             styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 800, height: 300), styleMask: .titled, backing: .buffered, defer: false)
         window.contentView = view
         window.orderFront(nil)
         window.makeFirstResponder(view)

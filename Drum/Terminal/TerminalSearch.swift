@@ -17,6 +17,8 @@ final class TerminalSearch {
         didSet { if term != oldValue { find(.fromHere) } }
     }
     @ObservationIgnored private weak var view: DrumTerminalView?
+    /// The find bar is in the same one.
+    var window: NSWindow? { view?.window }
     @ObservationIgnored private var counting: Task<Void, Never>?
     /// The selection that is a match. The user can have another one since.
     @ObservationIgnored private var match: Int?

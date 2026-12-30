@@ -28,6 +28,7 @@ struct MainWindowTests {
         // Drum quits with its last window. If this fails, that must not be the last.
         let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 50), styleMask: [.titled], backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
+        other.ignoresMouseEvents = true
         other.orderBack(nil)
         window.performClose(nil)
         let asks = try await waitUntil { window.attachedSheet != nil }

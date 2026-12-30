@@ -126,9 +126,8 @@ private struct HostedMotionRoot: View {
         if let request { root = AnyView(HostedMotionRoot(state: state, request: request)) }
         else { root = AnyView(RootView().environment(state)) }
         hosting = NSHostingView(rootView: root)
-        window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 720, height: 360),
-                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 720, height: 360),
+                            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.title = "Drum Reduce Motion fixture"
         window.level = .floating
         if let screen = NSScreen.main?.visibleFrame {
@@ -136,7 +135,6 @@ private struct HostedMotionRoot: View {
                                           y: screen.maxY - window.frame.height - 24))
         }
         window.contentView = hosting
-        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
     }
 

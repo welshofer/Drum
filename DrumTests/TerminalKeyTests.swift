@@ -8,11 +8,10 @@ final class TerminalKeyTests {
     private let session = TerminalSession { _, _ in }
     private let sent = SentBytes()
     private var monitor: ((NSEvent) -> NSEvent?)?
-    private let window = NSPanel(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
-                                 styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+    private let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
+                                    styleMask: .titled, backing: .buffered, defer: false)
 
     init() {
-        window.isReleasedWhenClosed = false
         session.view.addKeyMonitor = { [weak self] in
             self?.monitor = $1
             return nil
@@ -39,6 +38,7 @@ final class TerminalKeyTests {
         let typed = try [false, true, true, true].map { isRepeat in
             sent.bytes = []
             // A real key event, because only for those does macOS offer accents.
+            session.view.inputContext?.activate()
             let press = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 14, keyDown: true))
             press.setIntegerValueField(.keyboardEventAutorepeat, value: isRepeat ? 1 : 0)
             window.sendEvent(try #require(NSEvent(cgEvent: press)))

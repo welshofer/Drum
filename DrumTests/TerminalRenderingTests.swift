@@ -11,9 +11,8 @@ struct TerminalRenderingTests {
     @Test(arguments: [640, 1280, 2560])
     func curvedPointerDispatchMatchesNativeSelectionLinksAndMouseReports(stageWidth: Int) async throws {
         let size = CGSize(width: stageWidth, height: stageWidth == 2560 ? 720 : 400)
-        let window = NSWindow(contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: size),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = TestWindow(contentRect: CGRect(origin: CGPoint(x: 100, y: 100), size: size),
+                                styleMask: .titled, backing: .buffered, defer: false)
         let view = DrumTerminalView(frame: CGRect(x: 28, y: 18, width: size.width - 56, height: size.height - 40))
         let content = NSView(frame: CGRect(origin: .zero, size: size))
         content.addSubview(view)
@@ -360,13 +359,6 @@ struct TerminalRenderingTests {
         view.feed(text: "text")
         var lastOn = ContinuousClock.now
         func blinksOff() async throws -> Bool {
-            // The app's own window can take the focus while it opens.
-            if !view.hasFocus {
-                window.makeKeyAndOrderFront(nil)
-                window.makeFirstResponder(view)
-                view.hasFocus = true
-                session.mirror.updateCaret(from: view)
-            }
             if session.mirror.caret?.on != false { lastOn = .now }
             return session.mirror.caret?.on == false
         }
@@ -697,14 +689,7 @@ struct TerminalRenderingTests {
             view.session = nil
             window.close()
         }
-        func focus() {
-            // The app's own window can take the focus while it opens.
-            guard !view.hasFocus else { return }
-            window.makeKeyAndOrderFront(nil)
-            window.makeFirstResponder(view)
-            view.hasFocus = true
-            session.mirror.updateCaret(from: view)
-        }
+        window.orderFrontRegardless()
         /// SwiftTerm draws this one itself while the CRT effect is off.
         func nativeCursorBlinks() -> Bool {
             view.subviews.contains { $0.frame == view.caretFrame && $0.layer?.animationKeys()?.isEmpty == false }
@@ -713,8 +698,7 @@ struct TerminalRenderingTests {
         view.feed(text: "a界\u{8}\u{8}")
         let cell = view.getOptimalFrameSize().width / CGFloat(view.getTerminal().cols)
         #expect(try await waitUntil {
-            focus()
-            return view.caretFrame.width > cell * 1.5 && nativeCursorBlinks() && session.mirror.caret?.on == false
+            view.caretFrame.width > cell * 1.5 && nativeCursorBlinks() && session.mirror.caret?.on == false
         }, "Both blink over a wide character")
         let wide = view.caretFrame
         view.prefersStillCursor = true
@@ -722,11 +706,9 @@ struct TerminalRenderingTests {
         #expect(try await waitUntil { view.caretFrame == wide && session.mirror.caret?.rect.width == wide.width }, "It stays wide")
         for request in ["1", "3", "5"] {
             view.feed(text: "\u{1B}[\(request) q")
-            focus()
             #expect(!view.cursorBlinks && !nativeCursorBlinks())
         }
         view.prefersStillCursor = false
-        focus()
         #expect(view.cursorStyle == .blinkBar && view.cursorBlinks && nativeCursorBlinks(), "The program's own choice comes back")
         view.dataReceived(slice: Array("\u{1B}[?1000h".utf8)[...])
         view.selection.setSelection(start: Position(col: 0, row: 0), end: Position(col: 1, row: 0))
@@ -799,18 +781,14 @@ struct TerminalRenderingTests {
     /// These checks require a real visible window. Ordinary inactive windows
     /// can remain occluded by the desktop; keep only this test-owned panel above
     /// normal windows, without mocking visibility or changing user preferences.
-    private func visibleMirrorWindow() -> NSPanel {
-        let window = NSPanel(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
-                             styleMask: [.titled, .resizable, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.becomesKeyOnlyIfNeeded = false
-        window.hidesOnDeactivate = false
+    private func visibleMirrorWindow() -> TestWindow {
+        let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 480, height: 240),
+                                styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.level = .floating
         if let screen = NSScreen.main?.visibleFrame {
             window.setFrameOrigin(CGPoint(x: screen.maxX - window.frame.width - 24,
                                           y: screen.maxY - window.frame.height - 24))
         }
-        NSApp.activate()
         return window
     }
 
