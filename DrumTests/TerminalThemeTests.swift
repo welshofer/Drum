@@ -90,6 +90,24 @@ struct TerminalThemeTests {
         #expect(pictures[0] == pictures[1])
     }
 
+    /// They come from a wider font, and would cover a part of the next letter.
+    @Test(arguments: [TerminalFontChoice.glassTTY, .ibmVGA], [8, 16, 20, 31]) @MainActor func symbolsStayInTheirCell(font: TerminalFontChoice, size: Double) throws {
+        let symbols = "●★☐✔✗✻❯→≠≤×…—α"
+        let pictures = try [symbols, String(repeating: " ", count: symbols.count)].map { text in
+            let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 800, height: 100))
+            TerminalTheme(font: TerminalTheme.font(for: font, size: size), phosphor: .p4White).apply(to: view, previous: nil)
+            view.feed(text: "\u{1B}[?25l" + text.map { "\($0)1" }.joined())
+            let cell = view.caretFrame.width * 2
+            let image = try #require(TerminalBitmapStore().capture(view, scale: 2, liveResize: false))
+            return try (0..<symbols.count).map { index in
+                try #require(image.cropping(to: CGRect(x: CGFloat(2 * index + 1) * cell, y: 0, width: cell, height: view.rowHeight * 2)))
+            }
+        }
+        // Smoothing may leave a trace beyond the edge.
+        let covered = zip(symbols, zip(pictures[0], pictures[1])).filter { !CapturePixels.matches($1.0, $1.1, tolerance: 100) }.map(\.0)
+        #expect(covered.isEmpty, "\(String(covered))")
+    }
+
     @Test func bundledFontsResolveOrFallBack() {
         // In the test host the bundled fonts are registered via ATSApplicationFontsPath;
         // either way the theme must always hand back a usable font.

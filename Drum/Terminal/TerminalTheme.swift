@@ -26,9 +26,15 @@ struct TerminalTheme: Equatable {
         guard let name = choice.postScriptName, let font = NSFont(name: name, size: size) else {
             return NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
         }
-        guard choice == .glassTTY else { return font }
-        let characters = font.coveredCharacterSet.subtracting(vt220Differs)
-        return NSFont(descriptor: font.fontDescriptor.addingAttributes([.characterSet: characters]), size: size) ?? font
+        var attributes: [NSFontDescriptor.AttributeName: Any] = [:]
+        if choice == .glassTTY { attributes[.characterSet] = font.coveredCharacterSet.subtracting(vt220Differs) }
+        // macOS takes most symbols from Menlo, which is wider: ● would cover a part
+        // of the next letter.
+        if let menlo = NSFont(name: "Menlo-Regular", size: size) {
+            let scale = AffineTransform(scale: font.maximumAdvancement.width / menlo.maximumAdvancement.width)
+            attributes[.cascadeList] = [menlo.fontDescriptor.withMatrix(scale)]
+        }
+        return NSFont(descriptor: font.fontDescriptor.addingAttributes(attributes), size: size) ?? font
     }
 
     /// The VT220 had other characters in these places, or none, and so does its
