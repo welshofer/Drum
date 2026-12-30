@@ -151,6 +151,26 @@ final class TerminalKeyTests {
         #expect(next.count == 4 && sent.text == "\u{1B}[13;5u" && session.view.hasMarkedText())
     }
 
+    /// A dead key and a letter, or giving up after the dead key.
+    @Test(arguments: ["é", ""]) func composingLeavesNoTraceInOtherKeys(composed: String) throws {
+        let view = session.view, noRange = NSRange(location: NSNotFound, length: 0)
+        func texts() throws -> [String] {
+            let keys: [(String, UInt16, NSEvent.ModifierFlags)] = [("\u{F700}", 126, .shift), ("\u{F729}", 115, .control), ("\u{F708}", 96, .option), ("\u{F702}", 123, .option), ("\u{F704}", 122, [])]
+            return try keys.map { key, code, modifiers in
+                try press(key, typing: key, keyCode: code, with: modifiers.union(.function))
+                return sent.text
+            }
+        }
+        view.feed(text: "\u{1B}[?1049h")
+        let expected = ["\u{1B}[1;2A", "\u{1B}[1;5H", "\u{1B}[15;3~", "\u{1B}[1;3D", "\u{1B}OP"]
+        #expect(try texts() == expected)
+        view.setMarkedText("´", selectedRange: NSRange(location: 1, length: 0), replacementRange: noRange)
+        sent.bytes = []
+        if composed.isEmpty { view.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: noRange) } else { view.insertText(composed, replacementRange: noRange) }
+        #expect(sent.text == composed && !view.hasMarkedText())
+        #expect(try texts() == expected)
+    }
+
     @Test func controlLeavesTheKeypadAlone() throws {
         for (key, code) in [("\u{3}", UInt16(76)), ("/", 75), ("-", 78)] {
             #expect(try !press(key, typing: key, keyCode: code, with: [.control, .numericPad]))

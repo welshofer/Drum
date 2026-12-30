@@ -10,6 +10,20 @@ extension DrumTerminalView {
         if keyClicksEnabled { soundEvents?.clickKey() }
     }
 
+    /// SwiftTerm has one flag for all keys, and a hidden shortcut that flips
+    /// it. Set it for each key. A release follows its press, whatever else has
+    /// changed in between.
+    func applyOptionSetting(to event: NSEvent) {
+        guard let window, event.window === window, window.firstResponder === self else { return }
+        guard event.type == .keyDown else {
+            return optionAsMetaKey = pressedAsMeta.removeValue(forKey: event.keyCode) ?? optionSendsMeta
+        }
+        let kind = event.charactersIgnoringModifiers?.unicodeScalars.first?.properties.generalCategory
+        let typesNothing = kind == .control || kind == .privateUse || event.modifierFlags.contains(.control)
+        optionAsMetaKey = optionSendsMeta || typesNothing && !hasMarkedText()
+        if !event.isARepeat { pressedAsMeta[event.keyCode] = optionAsMetaKey }
+    }
+
     /// AppKit offers every key with Control or Command here, and arrows and other
     /// function keys with any, before the menus. Take the ones that SwiftTerm would
     /// drop or misread, unless a menu item has them: the Mac's settings can give it
