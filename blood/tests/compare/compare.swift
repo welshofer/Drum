@@ -1,6 +1,7 @@
 // Measures two builds of Drum the same way: size, launch, output, memory and processor time.
 //
 //   compare measure OUT NAME=App.app NAME=App.app ... [rounds]
+//   compare stalls App.app TIMES
 //
 // Works on renamed copies of the apps with settings of their own, so an installed Drum and its
 // settings are left alone. The apps' login shell runs this same program as `compare load`, which
@@ -300,6 +301,14 @@ func measureOnce(_ name: String, _ bundle: URL, _ folder: URL, into samples: ino
 func median(_ v: [Double]) -> Double { let s = v.sorted(); return s.isEmpty ? 0 : (s[(s.count - 1) / 2] + s[s.count / 2]) / 2 }
 func short(_ v: Double) -> String { v >= 100 ? String(format: "%.0f", v) : v >= 10 ? String(format: "%.1f", v) : String(format: "%.2f", v) }
 
+/// Whichever shell the app starts there becomes the side of this program that writes.
+func startup(in folder: URL) throws {
+    let me = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
+    for file in [".zprofile", ".bash_profile"] {
+        try "exec '\(me)' load '\(folder.path)'\n".write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
+    }
+}
+
 func measure(_ arguments: [String]) async throws {
     let out = URL(fileURLWithPath: arguments[0])
     let rounds = arguments.last.flatMap(Int.init) ?? 5
@@ -307,9 +316,7 @@ func measure(_ arguments: [String]) async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drum-compare-\(getpid())")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let me = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL.path
-    let startup = "exec '\(me)' load '\(folder.path)'\n"
-    for file in [".zprofile", ".bash_profile"] { try startup.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8) }
+    try startup(in: folder)
 
     var apps: [(String, URL)] = [], size: [String: Any] = [:], table = ""
     for pair in arguments.dropFirst() where pair.contains("=") {
@@ -372,12 +379,38 @@ func measure(_ arguments: [String]) async throws {
     print(String(decoding: try JSONSerialization.data(withJSONObject: all, options: [.sortedKeys]), as: UTF8.self))
 }
 
+/// Sends the same output over and over, and says what the app was doing whenever it stood still.
+func stalls(_ arguments: [String]) async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("drum-stalls-\(getpid())")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    try startup(in: folder)
+    let s = try await Session(URL(fileURLWithPath: arguments[0]), folder: folder, settings: ["crt.v3": "{}"])
+    try await rest(3)
+    var times: [Double] = []
+    for _ in 0..<(Int(arguments[1]) ?? 50) {
+        let watch = Task.detached { [pid = s.pid] in
+            try await Task.sleep(for: .seconds(1))
+            print(try run("/usr/bin/sample", ["\(pid)", "1", "-mayDie"], quiet: true).prefix(9000))
+        }
+        times.append(try s.ask("colour 8000000")[0])
+        watch.cancel()
+        _ = try? await watch.value
+    }
+    print("times: " + times.map(short).joined(separator: " "))
+    try await s.end()
+}
+
 @main struct Compare {
     static func main() async {
         let arguments = Array(CommandLine.arguments.dropFirst())
         if arguments.count == 2, arguments[0] == "load" { load(arguments[1]) }
+        if arguments.count == 3, arguments[0] == "stalls" {
+            do { try await stalls(Array(arguments.dropFirst())) } catch { print("compare: \(error)"); exit(1) }
+            return
+        }
         guard arguments.count >= 3, arguments[0] == "measure" else {
-            print("usage: compare measure OUT NAME=App.app [NAME=App.app ...] [rounds]")
+            print("usage: compare measure OUT NAME=App.app [NAME=App.app ...] [rounds]\n       compare stalls App.app TIMES")
             exit(2)
         }
         do { try await measure(Array(arguments.dropFirst())) } catch {

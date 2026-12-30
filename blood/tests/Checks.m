@@ -145,7 +145,7 @@ int main(void) {
         Check(Until(^BOOL { return [app.window.title isEqual:@"from the shell"]; }), @"the shell names the window");
         // Where a link leads, until Command is let go somewhere else.
         Type(view, @"clear; printf '\\033[H\\033]8;;https://example.com/a\\033\\\\link here\\033]8;;\\033\\\\\\n'\r");
-        Until(^BOOL { return [text() containsString:@"link here"]; });
+        Until(^BOOL { return [text() containsString:@"link here"] && ![text() containsString:@"printf"]; });
         NSEvent *(^flags)(NSEventModifierFlags) = ^(NSEventModifierFlags held) {
             return [NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:held timestamp:DRMNow() windowNumber:app.window.windowNumber
                 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:55];
