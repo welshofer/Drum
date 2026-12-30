@@ -56,6 +56,8 @@ final class TerminalMirror {
     @ObservationIgnored private weak var progressLine: NSView?
     @ObservationIgnored private var progressVisibility: NSKeyValueObservation?
     @ObservationIgnored private var nextProgressUpdate: CFTimeInterval = 0
+    /// Where a link leads, as in the picture.
+    @ObservationIgnored private var linkLabel: (text: String, frame: CGRect)?
     private static let signposter = OSSignposter(subsystem: "com.welshofer.Drum", category: "Rendering")
     var lastDrawnRect: CGRect { bitmaps.lastDrawnRect }
 
@@ -94,6 +96,9 @@ final class TerminalMirror {
         if canWait { waiting = true } else { dirty = true }
         clock?.setPaused(!isVisible)
     }
+
+    /// Something may have changed without a word.
+    func look() { clock?.setPaused(!isEnabled || !isVisible) }
 
     /// NSScroller's auto-hide animation invalidates its own layer, not its
     /// parent. Sample just that strip briefly after scrolling, never at idle.
@@ -226,6 +231,10 @@ final class TerminalMirror {
             progress?.start = bar.frame.minX / progressLine.bounds.width
             nextProgressUpdate = now + 1 / 30
         }
+        // Right before a capture, so that the label is never older than the rest.
+        let label = view.linkLabel.map { (text: $0.stringValue, frame: $0.frame) }
+        if label?.text != linkLabel?.text { markDirty((label?.frame ?? .null).union(linkLabel?.frame ?? .null), canWait: true) }
+        linkLabel = label
         if dirty || waiting && !view.getTerminal().synchronizedOutputActive { capture(view) }
         clock?.setPaused(isIdle(at: now))
     }
