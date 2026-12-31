@@ -1,6 +1,10 @@
 # Repeatable rendering comparison
 
-Run the opt-in Release benchmark from the repository:
+This opt-in workload compares native and CRT rendering. It measures CPU, preparation and scheduling, **not screen presentation**. For the current buffer implementation and the separate `btop` measurements, see the [December performance notes](performance.md#fourth-pass--programs-such-as-btop-2026-12-30). The September samples below predate that change.
+
+The scripts target Release **arm64** and use `rg` (ripgrep) to report build diagnostics. Follow the [build setup](../README.md#build-and-run) first. Review the pinned SwiftTerm plugin and generator before running the benchmark or profiler: the scripts pass `-skipPackagePluginValidation` for their own builds. Unlike the ordinary regression fixtures, the [benchmark](../DrumTests/TerminalPerformanceTests.swift) brings a measurement window to the front. Use a dedicated graphical session, not a desktop someone is working on.
+
+Run from the repository root:
 
 ```sh
 scripts/benchmark-performance.sh
@@ -49,7 +53,7 @@ The profiling helper retains its local temporary trace directory and recording-s
 - **Main-thread tick interval:** intervals between callbacks from a window-bound display link requesting 60 Hz. Long gaps identify scheduling stalls. They are **not rendered frame times or FPS**.
 - **CPU:** process CPU time divided by the workload's elapsed time; 100% means one fully occupied core. It includes the benchmark driver and framework work.
 
-Actual key-to-screen percentiles and the spec's sustained 60 fps gate require compositor/presentation evidence in addition to these measurements. Apple describes the distinction between preparing view updates and missing display deadlines in [Understanding and improving SwiftUI performance](https://developer.apple.com/documentation/xcode/understanding-and-improving-swiftui-performance).
+Actual key-to-screen percentiles and the [spec's sustained 60 fps gate](../drum-spec.md#8-phases-and-gates) require compositor/presentation evidence in addition to these measurements. See the [presentation workflow](performance-presentation-20261005.md) and [trace limitations](presentation-probe-followup-20261005.md). Apple describes the distinction between preparing view updates and missing display deadlines in [Understanding and improving SwiftUI performance](https://developer.apple.com/documentation/xcode/understanding-and-improving-swiftui-performance).
 
 ## Attaching Instruments before the workload
 
