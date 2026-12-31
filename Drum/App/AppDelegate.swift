@@ -3,7 +3,7 @@ import AppKit
 /// Owns `AppState` and the windows; handles launch prep and the power-off on quit.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let state = AppState()
+    let state = AppState(defaults: DrumBundle.settings)
     private(set) lazy var windows = TerminalWindows(state: state)
     private let dockBell = DockBell()
     private var quitArmed = false

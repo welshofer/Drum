@@ -6,7 +6,7 @@ import Testing
 struct TerminalCompositionTests {
     @Test(arguments: [true, false])
     func idleCompositionUpdatesAndClearsInBothRenderingModes(crtEnabled: Bool) async throws {
-        let domain = "drum.composition.tests.\(UUID().uuidString)"
+        let domain = temporaryDomain("composition")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let session = TerminalSession(defaults: defaults)

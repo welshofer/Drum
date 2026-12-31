@@ -24,6 +24,12 @@ final class TestWindow: NSPanel {
     }
 }
 
+/// A name for the settings of one test. For any other, macOS leaves an empty file
+/// in the Library forever, so this is one in the temporary folder.
+func temporaryDomain(_ name: String) -> String {
+    NSTemporaryDirectory() + "drum.\(name).\(UUID().uuidString)"
+}
+
 extension AppState {
     /// The login shell of whoever runs the tests has no part in them.
     func addTubeWithoutShell() -> Tube {

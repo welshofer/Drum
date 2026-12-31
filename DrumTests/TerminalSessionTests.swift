@@ -364,7 +364,7 @@ struct TerminalSessionTests {
     }
 
     @Test func optionTypesTheLayoutsCharactersOnlyWhenItIsNotMeta() throws {
-        let suite = "drum.option.\(UUID().uuidString)"
+        let suite = temporaryDomain("option")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -950,7 +950,7 @@ struct TerminalSessionTests {
     }
 
     @Test func scrollbackLengthAppliesAtOnceAndIsRemembered() throws {
-        let suite = "drum.scrollback.\(UUID().uuidString)"
+        let suite = temporaryDomain("scrollback")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)

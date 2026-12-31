@@ -647,7 +647,7 @@ struct TerminalRenderingTests {
 
     /// SwiftTerm has a thin view of its own for that. The picture gets one as well.
     @Test func theCRTPictureShowsAProgramsProgress() async throws {
-        let domain = "drum.progress.tests.\(UUID().uuidString)"
+        let domain = temporaryDomain("progress")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(defaults: defaults), tube = state.addTube(), session = tube.terminal, view = session.view

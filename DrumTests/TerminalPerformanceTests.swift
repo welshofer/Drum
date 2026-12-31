@@ -56,7 +56,7 @@ struct TerminalPerformanceTests {
     }
 
     private func run(mode: String, sustainedSeconds: Double) async throws -> [PerformanceRecorder.Stage] {
-        let domain = "com.welshofer.Drum.Benchmark.\(UUID().uuidString)"
+        let domain = temporaryDomain("benchmark")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(defaults: defaults)

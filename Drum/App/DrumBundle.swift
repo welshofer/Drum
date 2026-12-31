@@ -20,6 +20,12 @@ enum DrumBundle {
 
     static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
+    /// Tests leave the settings of whoever runs them alone.
+    static var settings: UserDefaults {
+        let path = NSTemporaryDirectory() + "drum.app.\(UUID().uuidString)"
+        return isTesting ? UserDefaults(suiteName: path) ?? .standard : .standard
+    }
+
     @MainActor
     static func prepareForLaunch() {
         #if SWIFT_PACKAGE

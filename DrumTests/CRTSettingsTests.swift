@@ -61,7 +61,7 @@ struct CRTSettingsTests {
     }
 
     @Test func settingsStoreRoundTrips() {
-        let suite = "drum.tests.\(UUID().uuidString)"
+        let suite = temporaryDomain("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SettingsStore(defaults: defaults)
@@ -74,7 +74,7 @@ struct CRTSettingsTests {
 
     @Test func customAppearanceMigratesOnlyUntouchedLegacyTuning() throws {
         for key in ["drum.crt.v2", "drum.crt"] {
-            let suite = "drum.tests.\(UUID().uuidString)"
+            let suite = temporaryDomain("settings")
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
             let store = SettingsStore(defaults: defaults)
@@ -110,7 +110,7 @@ struct CRTSettingsTests {
     }
 
     @Test func currentAppearanceKeepsTuningAndInfersMissingPreset() {
-        let suite = "drum.tests.\(UUID().uuidString)"
+        let suite = temporaryDomain("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SettingsStore(defaults: defaults)
@@ -129,7 +129,7 @@ struct CRTSettingsTests {
     }
 
     @Test func malformedTuningPreservesCustomColour() throws {
-        let suite = "drum.tests.\(UUID().uuidString)"
+        let suite = temporaryDomain("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SettingsStore(defaults: defaults)
@@ -199,7 +199,7 @@ struct CRTSettingsTests {
     @Test @MainActor func storedFontSizesRespectSupportedRangeAndSelectedFace() {
         for font in TerminalFontChoice.allCases {
             for size in [-1e100, 0, 7.9, 48.1, 1e100, 8, 48, 23.5] {
-                let suite = "drum.tests.\(UUID().uuidString)"
+                let suite = temporaryDomain("settings")
                 let defaults = UserDefaults(suiteName: suite)!
                 defer { defaults.removePersistentDomain(forName: suite) }
                 let store = SettingsStore(defaults: defaults)
@@ -218,7 +218,7 @@ struct CRTSettingsTests {
     }
 
     @Test func appearanceRecoveryNormalizesSalvagedCustomPhosphor() {
-        let suite = "drum.tests.\(UUID().uuidString)"
+        let suite = temporaryDomain("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SettingsStore(defaults: defaults)

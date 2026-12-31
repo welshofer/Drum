@@ -6,7 +6,7 @@ import Testing
 /// Windows and tabs with settings and shells of their own.
 @Suite(.serialized) @MainActor
 final class TerminalWindowTests {
-    private let domain = "drum.windows.\(UUID().uuidString)"
+    private let domain = temporaryDomain("windows")
     private let defaults: UserDefaults
     private let state: AppState
     private let windows: TerminalWindows

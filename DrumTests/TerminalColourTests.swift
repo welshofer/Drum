@@ -13,7 +13,7 @@ struct TerminalColourTests {
             #expect(restored.colourMode == .monochrome)
             #expect(restored.barrelX == 0.08 && restored.brightness == 1.2)
         }
-        let domain = "drum.colour.tests.\(UUID().uuidString)"
+        let domain = temporaryDomain("colour")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let state = AppState(defaults: defaults)

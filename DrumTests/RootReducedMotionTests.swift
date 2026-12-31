@@ -105,7 +105,7 @@ private struct HostedMotionRoot: View {
 }
 
 @MainActor private final class MotionFixture {
-    let domain = "drum.motion.followup.\(UUID().uuidString)"
+    let domain = temporaryDomain("motion.followup")
     let defaults: UserDefaults
     let state: AppState
     let tube: Tube

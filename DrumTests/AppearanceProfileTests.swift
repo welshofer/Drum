@@ -5,7 +5,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct AppearanceProfileTests {
     @Test func savedAppearanceRoundTripsAndAppliesWithoutChangingSound() throws {
-        let suite = "drum.profiles.\(UUID().uuidString)"
+        let suite = temporaryDomain("profiles")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -39,7 +39,7 @@ struct AppearanceProfileTests {
     }
 
     @Test func anUnsavedLookSurvivesTryingProfilesAndResettingTheTube() throws {
-        let suite = "drum.profiles.\(UUID().uuidString)"
+        let suite = temporaryDomain("profiles")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -78,7 +78,7 @@ struct AppearanceProfileTests {
     }
 
     @Test func aSavedProfileCanTakeOverTheCurrentLook() throws {
-        let suite = "drum.profiles.\(UUID().uuidString)"
+        let suite = temporaryDomain("profiles")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -106,7 +106,7 @@ struct AppearanceProfileTests {
     }
 
     @Test func profilesWithTheSameNameCanBeToldApart() throws {
-        let suite = "drum.profiles.\(UUID().uuidString)"
+        let suite = temporaryDomain("profiles")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -129,7 +129,7 @@ struct AppearanceProfileTests {
     }
 
     @Test func importRejectsInvalidDocumentsWithoutPartialMutation() throws {
-        let suite = "drum.profiles.\(UUID().uuidString)"
+        let suite = temporaryDomain("profiles")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -183,7 +183,7 @@ struct AppearanceProfileTests {
     }
 
     @Test func userProfileLimitAndFactoryProtection() throws {
-        let suite = "drum.profiles.\(UUID().uuidString)"
+        let suite = temporaryDomain("profiles")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -198,7 +198,7 @@ struct AppearanceProfileTests {
     }
 
     @Test func unreadableSavedProfileKeepsTheOthersThroughTheNextSave() throws {
-        let suite = "drum.profiles.\(UUID().uuidString)"
+        let suite = temporaryDomain("profiles")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let key = "drum.profiles.v1"

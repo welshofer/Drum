@@ -6,7 +6,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct TerminalZoomTests {
     @Test func theSmallestWindowKeepsTheHistoryReadable() async throws {
-        let suite = "drum.window.\(UUID().uuidString)"
+        let suite = temporaryDomain("window")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -34,7 +34,7 @@ struct TerminalZoomTests {
     }
 
     @Test func zoomClampsPersistsAndResetsForEachFont() {
-        let suite = "drum.zoom.\(UUID().uuidString)"
+        let suite = temporaryDomain("zoom")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -55,7 +55,7 @@ struct TerminalZoomTests {
     }
 
     @Test func sliderLandsOnWholePointsWithoutRoundingSavedSizes() {
-        let suite = "drum.zoom.\(UUID().uuidString)"
+        let suite = temporaryDomain("zoom")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         SettingsStore(defaults: defaults).save(23.5, for: .fontSize)
@@ -70,7 +70,7 @@ struct TerminalZoomTests {
 
     /// ⌘= is ⌘+ without Shift. The menu can show only one of them.
     @Test func zoomsInWithoutHoldingShift() throws {
-        let suite = "drum.zoom.\(UUID().uuidString)"
+        let suite = temporaryDomain("zoom")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -111,7 +111,7 @@ struct TerminalZoomTests {
     }
 
     @Test func zoomAndProfileApplicationKeepPTYBufferAndTerminalModes() async throws {
-        let suite = "drum.zoom.\(UUID().uuidString)"
+        let suite = temporaryDomain("zoom")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)

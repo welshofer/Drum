@@ -6,7 +6,7 @@ import Testing
 @Suite(.serialized) @MainActor
 struct TerminalClipboardPolicyTests {
     @Test func outputCannotReadClipboardEvenWhenWritesAreAllowed() throws {
-        let domain = "drum.clipboard.tests.\(UUID().uuidString)"
+        let domain = temporaryDomain("clipboard")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let pasteboard = NSPasteboard(name: .init(domain))
@@ -25,7 +25,7 @@ struct TerminalClipboardPolicyTests {
     }
 
     @Test func writesRequireOptInAndRejectMalformedOrOversizedData() throws {
-        let domain = "drum.clipboard.tests.\(UUID().uuidString)"
+        let domain = temporaryDomain("clipboard")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let pasteboard = NSPasteboard(name: .init(domain))

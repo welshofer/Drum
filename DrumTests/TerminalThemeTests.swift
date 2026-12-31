@@ -120,7 +120,7 @@ struct TerminalThemeTests {
     }
 
     @Test @MainActor func customColourSwitchesPreset() {
-        let suite = "drum.tests.\(UUID().uuidString)"
+        let suite = temporaryDomain("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
@@ -133,7 +133,7 @@ struct TerminalThemeTests {
 
     @Test @MainActor func savedGreenRecoversMissingOrInvalidCRT() {
         for data in [nil, Data("invalid JSON".utf8), Data(#"{"brightness":"invalid"}"#.utf8)] as [Data?] {
-            let suite = "drum.tests.\(UUID().uuidString)"
+            let suite = temporaryDomain("settings")
             let defaults = UserDefaults(suiteName: suite)!
             defer { defaults.removePersistentDomain(forName: suite) }
             let store = SettingsStore(defaults: defaults)
@@ -152,7 +152,7 @@ struct TerminalThemeTests {
     }
 
     @Test @MainActor func survivingPresetRepairsMismatchedTintWithoutResettingBloom() {
-        let suite = "drum.tests.\(UUID().uuidString)"
+        let suite = temporaryDomain("settings")
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let store = SettingsStore(defaults: defaults)

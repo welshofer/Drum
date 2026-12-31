@@ -57,7 +57,7 @@ struct TerminalAudioTests {
     }
 
     @Test func aBellInTheBackgroundShowsInTheDockUntilDrumIsBack() throws {
-        let suite = "drum.dock.\(UUID().uuidString)"
+        let suite = temporaryDomain("dock")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         var bounces = 0
@@ -216,7 +216,7 @@ struct TerminalAudioTests {
     }
 
     @Test func preferencesPersistIndependentlyOfCRTSettings() throws {
-        let domain = "drum.audio.tests.\(UUID().uuidString)"
+        let domain = temporaryDomain("audio")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let first = AppState(defaults: defaults)
@@ -237,7 +237,7 @@ struct TerminalAudioTests {
 
     /// Tabs and windows share one loudspeaker.
     @Test func theRoomIsLoudUntilTheLastTubeIsOff() async throws {
-        let domain = "drum.audio.tests.\(UUID().uuidString)"
+        let domain = temporaryDomain("audio")
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
         let playback = RecordingPlayback()

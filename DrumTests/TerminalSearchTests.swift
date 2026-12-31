@@ -330,7 +330,7 @@ struct TerminalSearchTests {
     /// The real view: the bar takes typing, and closing it gives typing back
     /// to the terminal with the match still selected.
     @Test func hostedBarTakesAndReturnsFocus() async throws {
-        let suite = "drum.search.\(UUID().uuidString)"
+        let suite = temporaryDomain("search")
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
