@@ -1,8 +1,12 @@
-# Rendering performance pass — 2026-09-18
+# Rendering performance
 
-Each section describes Drum at its time. How pictures are taken now is in the last one, [programs such as btop](#fourth-pass--programs-such-as-btop-2026-12-30).
+Start with the [December 2026 measurements for programs such as btop](#fourth-pass--programs-such-as-btop-2026-12-30) and the [current rendering path](../drum-spec.md#5-the-modifier-chain). Earlier passes below describe the buffers, commands and test results at the time, not today's implementation. None of these measurements establishes screen presentation time.
 
-## Changes
+For current commands, see [build and regression checks](../CONTRIBUTING.md#verification) and the [opt-in benchmark](performance-benchmark.md). Review the pinned SwiftTerm build plugin and generator before using any command with `-skipPackagePluginValidation`.
+
+## Rendering performance pass — 2026-09-18
+
+### Changes
 
 - The mirror uses a window-bound `CADisplayLink` in common run-loop modes instead of sleeping 16 ms after each capture. It pauses when there is no damage and while the window is hidden or occluded. The window owns the display association because the input view is intentionally invisible.
 - SwiftTerm's AppKit invalidations now reach the mirror, including its expanded rectangles for glyph dependencies, selection, and text blinking. Each of the two bitmap buffers accumulates damage independently, preventing old pixels from returning when buffers alternate.
@@ -13,7 +17,7 @@ Each section describes Drum at its time. How pictures are taken now is in the la
 - Row flashes publish one dictionary update per callback and reuse a pending cleanup task instead of cancelling and creating a task for every update.
 - `OSSignposter` marks each `Terminal capture` in subsystem `com.welshofer.Drum`, category `Rendering`, for Instruments inspection.
 
-## Measurements
+### Measurements
 
 Machine: Apple M5 Max, macOS 26.6.2, Xcode 27.0 (27A266a).
 
@@ -29,7 +33,7 @@ This run reduced capture time by about 66% in Release. This is a capture microbe
 
 A deterministic resize test varies the viewport over 40 sizes within one capacity bucket at both 1× and 2×: two bitmap allocations during the drag, plus two when settling to exact size. The previous exact-size pair would require 80 allocations during those 40 size changes.
 
-## Verification
+### Verification
 
 - Debug and Release build/test passes: 18 tests, including parameterized 1× and 2× bitmap tests.
 - Partial captures match full captures pixel-for-pixel with real terminal text, bold attributes, accented text, CJK, and box-drawing glyphs.
@@ -51,7 +55,7 @@ xcodebuild -project Drum.xcodeproj -scheme Drum -configuration Release \
 
 The pinned SwiftTerm build plugin generates build metadata. Xcode 27's matching Metal Toolchain must be installed. If an existing derived app bundle fails signing because of Finder/resource-fork attributes, clear those attributes on the derived build product before rebuilding; source files do not need modification.
 
-## Remaining Phase 2 verification
+### Remaining Phase 2 verification
 
 The spec's sustained 60 fps with wobble at 2560×720 still needs a full Instruments capture. Profile typing, continuous terminal output, scrolling, and live resize with Time Profiler, SwiftUI, and GPU instruments. Check frame-time percentiles and input-to-presentation latency separately from capture duration. Full-quality bloom downsampling and a direct SwiftTerm/CRT Metal renderer remain separate follow-up work; the second pass below reduces effect cost only during live resize.
 

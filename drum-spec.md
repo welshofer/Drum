@@ -1,14 +1,15 @@
 # Drum — a modern Cathode
 
-Current product specification, reconciled 2026-10-05, with windows and tabs added on 2026-12-30. Native macOS 26 terminal app: Swift 6 strict concurrency, SwiftUI and Metal, with AppKit where required by the terminal integration. A working shell with the phosphor CRT appearance inspired by Cathode, sized for a 2560×720 panel and usable at ordinary window sizes.
+Current product specification, reconciled with the source on 2026-12-30. Drum is a native Mac terminal with an optional phosphor CRT picture inspired by Cathode. It uses Swift 6 with complete strict concurrency, SwiftUI and Metal, with AppKit for the terminal, windows and tabs. The minimum system is macOS 26. The 2560×720 panel is a design and acceptance target, not a requirement for using Drum.
 
-[CLAUDE.md](CLAUDE.md) contains current agent rules; this document contains product requirements and acceptance gates. Dated documents record evidence at their stated date/revision. Later implementation notes supersede older mechanisms, not product requirements. The [original kickoff](docs/history/drum-kickoff-2026-09-10.md) is a historical archive, not an implementation template.
+[Using Drum](README.md#using-drum) is the in-app Help destination. This document defines current behaviour and [acceptance gates](#8-phases-and-gates); [CLAUDE.md](CLAUDE.md) contains implementation rules. [Dated records](docs/README.md) describe their own revisions. Later implementation notes supersede older mechanisms, not product requirements. The [original kickoff](docs/history/drum-kickoff-2026-09-10.md) is a historical archive, not an implementation template.
 
 ## 1. Scope
 
 **In:**
 
-- A real terminal emulator: PTY running the user's login shell, full VT100/xterm, resize, copy/paste and scrollback, provided by SwiftTerm.
+- A login shell on a pseudoterminal (PTY) in each tab or window. SwiftTerm provides VT100/xterm emulation, input, resizing and scrollback.
+- Per-terminal selection and Find, copy/paste, file and text drops, links, progress, accessibility text and foreground-program tracking.
 - CRT curvature, sync wobble, bloom, scanlines, aperture grille, vignette and power-on flyback.
 - Phosphor presets (amber, green, white and custom colour), optional colour-preserving CRT, live visual controls and bundled bitmap-era fonts.
 - Complete factory/user appearance profiles with versioned JSON import/export, plus View-menu font zoom and reset.
@@ -16,7 +17,9 @@ Current product specification, reconciled 2026-10-05, with windows and tabs adde
 - Direct native terminal rendering when CRT is disabled.
 - Optional boot tone, parsed terminal bell, key clicks, flyback whine and hum, each with volume and finite preview controls. All sounds default off; see [sound behavior and fidelity](docs/sound.md).
 
-**Out (v1):** split panes, bringing windows and tabs back at the next launch, ligatures and GPU-side true persistence. True persistence remains a conditional future phase (§5.1), not a commitment to implement it now.
+**Out (v1):** split panes, session restoration, per-terminal settings, ligatures and GPU-side true persistence. True persistence remains a conditional future phase (§5.1), not a commitment to implement it now.
+
+**Availability:** the [project](project.yml) identifies the app as `com.welshofer.Drum`, version `0.1.0` (build `1`). These are bundle values, not a published release. [Local builds](README.md#build-and-run) use ad-hoc signing. The [Developer ID workflow](docs/distribution.md) is separate; there is no notarized download or automatic updater.
 
 ## 2. Architecture
 
@@ -30,29 +33,44 @@ Use `@Observable` state injected with `@Environment`; no MVVM, `ObservableObject
 | App state and settings persistence, for all windows | [AppState.swift](Drum/App/AppState.swift) |
 | One terminal with its power switch, for each window and tab | [Tube.swift](Drum/App/Tube.swift) |
 | Picture/input stage composition and shared insets | [RootView.swift](Drum/App/RootView.swift) |
-| Long-lived terminal, shell and row flashes | [TerminalSession.swift](Drum/Terminal/TerminalSession.swift) |
+| Shell lifetime, folder and foreground job | [TerminalSession.swift](Drum/Terminal/TerminalSession.swift), [TerminalWorkingDirectory.swift](Drum/Terminal/TerminalWorkingDirectory.swift), [TerminalForeground.swift](Drum/Terminal/TerminalForeground.swift) |
 | SwiftTerm host, native/CRT mode switching | [TerminalView.swift](Drum/Terminal/TerminalView.swift) |
-| Invalidations, input and parsed BEL hooks | [DrumTerminalView.swift](Drum/Terminal/DrumTerminalView.swift) |
+| Invalidations, input, pointer mapping and parsed BEL hooks | [DrumTerminalView.swift](Drum/Terminal/DrumTerminalView.swift), [DrumTerminalView+Keys.swift](Drum/Terminal/DrumTerminalView+Keys.swift), [TerminalPointerMap.swift](Drum/Terminal/TerminalPointerMap.swift) |
+| Selection, accessibility and Find | [SelectionKeeper.swift](Drum/Terminal/SelectionKeeper.swift), [AccessibleTerminalView.swift](Drum/Terminal/AccessibleTerminalView.swift), [TerminalSearch.swift](Drum/Terminal/TerminalSearch.swift), [FindBar.swift](Drum/App/FindBar.swift) |
 | Mirror, display clock and incremental bitmap buffers | [TerminalMirror.swift](Drum/Terminal/TerminalMirror.swift), [TerminalDisplayClock.swift](Drum/Terminal/TerminalDisplayClock.swift), [TerminalBitmapStore.swift](Drum/Terminal/TerminalBitmapStore.swift) |
-| Phosphor, font and monochrome ANSI palette | [Phosphor.swift](Drum/CRT/Phosphor.swift), [TerminalTheme.swift](Drum/Terminal/TerminalTheme.swift) |
+| Phosphor, font and ANSI palettes | [Phosphor.swift](Drum/CRT/Phosphor.swift), [TerminalTheme.swift](Drum/Terminal/TerminalTheme.swift) |
 | CRT parameters, modifier chain and shader functions | [CRTSettings.swift](Drum/CRT/CRTSettings.swift), [CRTEffect.swift](Drum/CRT/CRTEffect.swift), [CRT.metal](Drum/CRT/CRT.metal) |
-| Appearance and sound controls | [SettingsView.swift](Drum/Settings/SettingsView.swift), [SoundSettingsView.swift](Drum/Settings/SoundSettingsView.swift) |
+| Appearance, profiles and terminal preferences | [SettingsView.swift](Drum/Settings/SettingsView.swift), [AppearanceProfilesView.swift](Drum/Settings/AppearanceProfilesView.swift), [TerminalSettingsView.swift](Drum/Settings/TerminalSettingsView.swift) |
+| Sound and Dock notifications | [SoundSettingsView.swift](Drum/Settings/SoundSettingsView.swift), [TerminalAudio.swift](Drum/Audio/TerminalAudio.swift), [DockBell.swift](Drum/App/DockBell.swift) |
 
-**Terminal engine:** SwiftTerm via SPM owns parsing, PTY, input, resize and scrollback. Do not write another VT parser. Keep the same terminal and PTY alive through host rebuilds, power animation and rendering-mode changes. Use the resolved dependency source when choosing extension points; public methods are not necessarily open to override.
+### Shell and working directory
 
-When the login shell is not an executable file, Drum names it on screen and starts `/bin/zsh` instead. Programs get the first language in System Settings as `LANG` when the system has a locale for it, else US English. Shell launch failure stays stopped and offers a bounded **Tube → Retry Shell** action. Unexpected exits restart in the folder where the system last saw the shell. Drum looks shortly after output, so this needs no shell integration. A local folder that the shell reports (OSC 7) counts until the next look. If the folder is gone, cannot be entered or does not respond, the shell starts at home. Closing a window or tab and quitting cancel pending restart work before they end a still-owned process.
+**Terminal engine:** [Package.resolved](Drum.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved) pins SwiftTerm 1.21.0. Do not write another VT parser. Keep the same terminal and PTY alive through host rebuilds, power animation and rendering-mode changes. Use the resolved dependency source when choosing extension points; public methods are not necessarily open to override.
 
-That works like a terminal that is disconnected: the shell gets SIGHUP, ends its jobs and itself, and macOS ends the program in the foreground. While Drum goes on, a shell that ignores this is killed after three seconds. What `nohup` has started goes on, as in other terminals. No shell inherits the terminals of other windows, or programs there could type into them.
+**Launch:** Drum uses the account's login shell, falling back to `$SHELL` and then `/bin/zsh`. If the selected path isn't an executable file, Drum names it on screen and uses `/bin/zsh`. It starts a login shell (`-l`) with the inherited environment, setting `SHELL`, `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=Drum` and `TERM_PROGRAM_VERSION` from the app's short version. Only if `LANG` is absent does Drum choose a UTF-8 locale from the Mac's preferred language and region, falling back to `en_US.UTF-8`.
 
-Terminal-output clipboard queries are denied. Output-driven writes require the Terminal settings opt-in and are limited to 64 KiB; ordinary user Copy/Paste remains available. Pasted text loses its control characters, including escape and Ctrl-C but not tab, newline or carriage return, so it cannot carry its own end-of-paste marker; the clipboard itself is unchanged, and a paste without text is still announced to programs that use bracketed paste. Other programs get Return at the end of each line, as if it were typed. Text dropped on the terminal is pasted the same way. Dropped files arrive as paths with backslash escapes, each followed by a space; a drop is refused when a file name holds a control character. Activated HTTP(S) links use the platform opener. Local-file and application links show their destination and require explicit confirmation; unsafe script/data schemes are blocked. Programs can show images from what they print, up to SwiftTerm's size limits, but cannot make Drum open files for that.
+**Folder:** the first shell starts at home. A new terminal takes the front terminal's last known folder; a restarted shell uses its own. Drum asks macOS where the local shell is shortly after output and when the foreground program changes. A local `file:` report (OSC 7) counts until the next lookup. Remote hosts don't select a local directory. If the folder has disappeared, can't be entered or doesn't respond in time, Drum uses home.
 
-The native input view exposes one read-only accessibility text surface in both rendering modes. Automated AX checks cover Unicode text/selection, blank-column caret offsets, scrollback, focus and keyboard input; [spoken VoiceOver acceptance remains open](docs/accessibility-20261005.md).
+**Launch failure** leaves the terminal stopped. **Tube → Retry Shell** (⌘⇧R) allows three more attempts after the first failure. A successful launch resets that counter.
 
-**Fonts:** Glass TTY VT220 and IBM VGA 8×16 are bundled with their licenses. Preserve [CREDITS.md](CREDITS.md) and the adjacent license files. Register fonts through the bundle; keep a usable monospace fallback. Default font sizes and names live in AppState and TerminalTheme. The VT220 had other characters than Latin-1 in 19 places, such as × and the no-break space; those come from another font. So do most symbols, scaled to the width of a cell.
+**Shell exit** is different. A normal exit after input (including `exit` or ⌃D) closes the tab or window if another terminal remains, regardless of exit code. The last terminal stays open, as does one whose shell was killed or exited before input. Drum reports the status, resets program modes and starts a fresh shell there. It allows five automatic restarts in a rolling minute, then stops and offers ⌘R. Power cycling never replaces a running shell.
 
-**Colours:** foreground follows the phosphor; background is black. Monochrome remains the default: ANSI colours map to phosphor brightness steps, and the CRT mask converts arbitrary input colours, including true-colour escapes, into the selected phosphor. Preserve Colours uses SwiftTerm's ANSI hues and retains RGB through bloom and mask. Both modes keep scanlines, grille, vignette, brightness and curvature. Clamp colour components before integer palette conversion. Colour-only changes must preserve selection and terminal state. Programs can change the text and background colours and ask for them back (OSC 10, 11, 110 and 111). The next shell starts with the theme's colours and the title Drum.
+**Closing while a program runs:** Drum asks once per close or quit operation if it detects foreground programs other than the shell, including when closing several tabs or logging out. A hidden Drum comes back to ask. Background jobs, `tmux` and `screen` don't count. Detection samples the foreground process group about once a second and relies on shell job control.
 
-**Option key:** Option sends Meta by default. Edit → Use Option as Meta Key (⌥⌘O) or the Terminal settings turn that off, so Option types the keyboard layout's own characters. Keys that type nothing, such as arrows, Delete and Return, act as Meta either way. The choice persists and applies to the running terminal.
+**Shutdown:** closing a terminal or quitting cancels pending restarts. Drum sends SIGHUP to a still-owned shell, disconnects the terminal and, while Drum remains running, kills a shell that hasn't exited after about three seconds. Jobs that survive a hangup can continue. New shells don't inherit the PTYs of other windows. See [session](DrumTests/TerminalSessionTests.swift) and [window tests](DrumTests/TerminalWindowTests.swift).
+
+### Terminal output and the Mac
+
+Drum is **not sandboxed**. The following policies govern data crossing the terminal interface, not what a program running as the user can do on the Mac. See [Security](SECURITY.md).
+
+- [Clipboard](Drum/Terminal/TerminalClipboardPolicy.swift): OSC 52 queries get no response. Writes require the Terminal settings opt-in, including for SSH, and are limited to 64 KiB of decoded UTF-8 per write. Ordinary Copy and Paste remain available.
+- [Paste and drop](Drum/Terminal/TerminalPastePolicy.swift): remove C0, DEL and C1 controls except tab, newline and carriage return without changing the clipboard. A program using bracketed paste gets one delimited paste, even for a clipboard without text. Otherwise line breaks act as Return. Dropped files become backslash-escaped paths, each followed by a space. Reject a drop containing an invalid path or a control character in a file name.
+- [Links](Drum/Terminal/TerminalLinkPolicy.swift): holding ⌘ over a link shows its target. ⌘-click opens HTTP(S) links with a host directly. Other allowed destinations, including files and application links, require explicit confirmation. Block `javascript:`, `data:` and `vbscript:`. Targets over 4,096 UTF-8 bytes are refused.
+- [Inline images](DrumTests/HostileOutputTests.swift): SwiftTerm can display image data in output, subject to size limits. The graphics protocol cannot ask Drum to load a local file as the image.
+
+### Keyboard and focus
+
+**Option key:** Option sends Meta by default. Edit → Use Option as Meta Key (⌥⌘O) or the Terminal settings turn that off, so Option types the keyboard layout's own characters. Keys that type nothing, such as arrows, Delete and Return, act as Meta either way. The choice persists and applies to all running terminals.
 
 **Held keys:** every key repeats while it is held, as terminal programs expect, instead of offering accented letters. A choice made for all apps (`ApplePressAndHoldEnabled` in the global defaults) still applies.
 
@@ -66,19 +84,19 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Word keys:** on the normal screen, ⌥← and ⌥→ send ESC b and ESC f, and ⌥⌦ sends ESC d. Shells know these as the previous word, the next word, and deleting one; of `ESC[1;3D` they keep a part as text. Full-screen programs get that, and with Kitty's protocol the keys themselves.
 
+### Selection, accessibility and history
+
+The native input view exposes one read-only accessibility text surface in both rendering modes. Automated [accessibility checks](DrumTests/TerminalAccessibilityTests.swift) cover Unicode text/selection, blank-column caret offsets, scrollback, focus and keyboard input; [spoken VoiceOver acceptance remains open](docs/accessibility-20261005.md).
+
 **Selecting during output:** a selection stays on its text while a program keeps printing, and follows it into the scrollback. It ends when its lines are dropped, cleared or pushed down by a scroll region above them, when a program leaves other text in its place, or when the window changes its number of rows or columns. A program that reads the mouse gets it, but dragging with Shift selects text there too, unless the program claims Shift as well (XTSHIFTESCAPE). Copy never takes text that has replaced the selected one.
 
 **Selecting:** a drag selects from where the mouse was pressed. A triple-click takes the whole line as it was printed, also when it wraps over several rows, and dragging on takes whole lines. Copy takes all that is highlighted, including the last column and both halves of a wide character.
 
 **Lines:** Copy, Find and VoiceOver take lines as they show. SwiftTerm marks a row when text runs on into it, but not when a program then writes something else there, so a row belongs to the line above only if that fills its own row. On the alternate screen, what has scrolled away and what a narrower window has cut off is gone.
 
-**Scrollback:** 500 lines by default. The Terminal settings offer up to 10,000; a change persists and applies to the running terminal at once, or as soon as a full-screen program gives the normal screen back. A shorter length drops the oldest lines and ends the selection.
+**Scrollback:** 500 lines by default, with choices of 1,000, 5,000 and 10,000. The limit persists and applies to each terminal at once, or as soon as a program returns from the alternate screen. A shorter length drops the oldest lines and ends the selection.
 
-**Scrolling:** View → Scroll to Top and Scroll to Bottom (⌘Home, ⌘End), Page Up and Page Down (⌘Page Up, ⌘Page Down) move through the scrollback, also while a program takes the plain keys. A full-screen program has no scrollback, so there the last two send it its own page keys.
-
-**Smallest window:** 480 × 160 points, 40 columns by 5 rows at the default font size. A narrower window would wrap the history until it no longer fits in the scrollback.
-
-**Bell in the background:** the Dock icon bounces once and keeps a badge until Drum is active again. The Terminal settings can turn this off.
+**Scrolling:** View → Scroll to Top and Scroll to Bottom (⌘Home, ⌘End), Page Up and Page Down (⌘Page Up, ⌘Page Down) move through the scrollback, even while a program takes the plain keys. The alternate screen has no scrollback, so there the last two send the program its own page keys.
 
 **Clearing:** Edit → Clear to Start (⌘K) drops the scrollback and the screen above the line being typed, and sends nothing to the program. A wrapped line stays whole. It does nothing on the alternate screen, which full-screen programs use.
 
@@ -88,23 +106,27 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Cursor:** programs choose its shape and whether it blinks. The Mac setting Prefer non-blinking cursor keeps the shape and stops the blinking, also when it changes while Drum runs.
 
-**Find:** Edit → Find (⌘F) shows a find bar above the picture in both rendering modes. It searches the screen and the scrollback in any case, joins wrapped lines, and starts with the selected text or the latest match. ⌘G and ⌘⇧G, or Return and Shift-Return in the bar, move through the matches; Escape returns typing to the terminal with the match selected. While the bar is open, the count follows the output, and the bar moves to the bottom when it would cover the match. In a full-screen program it searches that program's screen.
+**Find:** Edit → Find (⌘F) shows a find bar in both rendering modes. It searches the current screen and scrollback, ignoring case and joining wrapped lines. A single-line selection supplies the query; with no selection the latest match comes first. ⌘⇧G or Return in the bar goes to an older match; ⌘G or Shift-Return goes to a newer one. Both wrap. Escape returns typing to the terminal with the match selected. The count follows the output, and the bar moves to the bottom when it would cover the match. On the alternate screen it searches only that screen.
 
-**Closing while a program runs:** Drum asks before it closes a tab or window or quits while a program other than the shell is in the foreground, also when the Mac logs out. It asks once, however many programs would end, also when macOS closes several tabs or windows. Background jobs do not count, nor do tmux and screen, which go on without the terminal. About once a second, Drum looks which process group has the terminal. That needs the shell's job control, which is on unless someone turns it off. While Drum is hidden, it comes back to ask before it quits.
+### Fonts and colour
 
-**When a shell ends:** `exit` and ⌃D close its tab or window, whatever the exit status. The last one stays open and gets a new shell, and so does one where nobody has typed anything or where the shell was killed: something went wrong then, and the screen says what.
+**Fonts:** the default is Glass TTY VT220 at 20 pt. IBM VGA 8×16 starts at 16 pt and system monospace at 14 pt. Register the two bundled fonts through the bundle and preserve [CREDITS.md](CREDITS.md) and the adjacent licenses. Neither retro font supplies bold or italic faces. Use a monospace fallback for unavailable fonts, the 19 Latin-1 positions where the VT220 differs (including × and no-break space), and missing symbols scaled to the cell width.
 
-**Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
+**Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminals and PTYs without DECSTR; geometry changes may reflow text and clear selection. See the [SwiftTerm adapter](Drum/Terminal/TerminalView+Appearance.swift) and [live-process and mode tests](DrumTests/TerminalZoomTests.swift).
+
+**Colours:** foreground follows the phosphor; background is black. **Monochrome phosphor** (default) maps the 16 ANSI slots to phosphor brightness steps. With CRT on, the mask also converts arbitrary input, including true colour, to the selected phosphor. With CRT off, there's no mask to tint explicit RGB colours. **Preserve colours** uses SwiftTerm's ANSI hues and retains RGB through bloom and mask. Clamp colour components before integer palette conversion. Colour-only changes must preserve selection and terminal state. Programs can change and reset the foreground and background (OSC 10, 11, 110 and 111). The next shell starts with the theme's colours and the title Drum.
 
 ## 3. Window
 
-Use ordinary AppKit windows with a standard dark title bar, normal resizing, zoom, native full-screen behavior and native tabs, and SwiftUI for what is in them. SwiftUI's own windows cannot open a tab, and ask one by one before the app quits. No screen-pinning state or `ScreenPinning.swift` is required.
+Use ordinary AppKit windows with a standard dark title bar, normal resizing, zoom, native full-screen behaviour and native tabs. SwiftUI supplies their content; Settings is the only SwiftUI scene. Each `TerminalWindow` (including each tab) owns a `Tube`. The minimum content size is 480 × 160 points, around 40 columns by 5 rows at the default font size. A narrower window could wrap the history until it no longer fits in scrollback.
 
-The first window opens where the last one was. Others open a little beside the one in front, tabs to the right of it, and both with the shell in its folder. Settings and the font size are the same everywhere. Menu items are for the terminal in front, or the last one that was; only Close Window is always for the window with the keyboard, which can be the settings. The red button closes the window with all its tabs, ⌘W only the tab in front. Drum quits with its last window.
+The first window uses the last saved non-full-screen frame, or opens centred at 1280 × 400 points. ⌘N and the Dock's **New Window** open another window. ⌘T and the tab bar's + open a tab to the right. ⌃⇥ and ⌃⇧⇥ cycle within the window; a single terminal passes them to the program. ⌘1 through ⌘8 select tabs by position, ⌘9 the last tab. **Move Tab to New Window** and **Merge All Windows** move the existing sessions.
+
+Settings, including font size, are shared. Terminal commands target the front terminal, or the last one that was in front. **Close Window** (⌘⇧W) targets the key window, which may be Settings. In a terminal, the red button and ⌘⇧W close the window with all its tabs; ⌘W closes only the current tab. Drum quits when its last window closes. If only Settings remains, reopening Drum from the Dock opens a terminal.
 
 The title is the one that a program sets, or Drum. The shell's current folder follows it, with a tilde for the home folder; of a long path only the end is shown. A tab shows the title that a program sets, else the program in the foreground, else the last part of the folder. Drum looks for the folder after output and when another program comes to the front. It shows no folder icon there, because macOS would read the folder for it, and a network volume may not answer.
 
-Help → Drum Help (⌘?) opens the README's section on using Drum in the browser.
+Help → Drum Help (⌘?) opens the GitHub README at `#using-drum`. Keep that heading stable.
 
 Read `@Environment(\.displayScale)` at render time and pass the current scale into rendering settings; persisted scale is not authoritative. Capture uses the window's backing scale. Keep picture and input geometry aligned with shared bezel insets. Draw the image in the overlay of a flexible black stage so its captured size does not expand the window on each update.
 
@@ -118,27 +140,31 @@ Read `@Environment(\.displayScale)` at render time and pass the current scale in
 - Flyback produces the line/dot and fade used by power transitions.
 - Barrel, mask and flyback accept `.boundingRect` as `float4 bounds`, with `bounds.zw` providing size. Bloom receives radius, strength, tint and colour mode, without bounds; mask also receives colour mode after its phosphor argument. Match argument types and order at both sides of each SwiftUI call.
 
-Keep current defaults in CRTSettings and Phosphor. The original tuning ranges and formulas are preserved in the historical archive, but they are not instructions to reset existing settings. Wide-panel tuning uses less horizontal curvature; verify readability at the real size rather than copying old constants. Wrap time before narrowing to Float so the wobble retains sub-frame precision.
+Keep current defaults in CRTSettings and Phosphor. The original tuning ranges and formulas are preserved in the historical archive, but they are not instructions to reset existing settings. `CRTSettings.ribbon` uses less horizontal curvature for comparison on the wide panel. It isn't a factory profile or applied automatically by screen size. Wrap time before narrowing to Float so the wobble retains sub-frame precision.
 
 ## 5. The modifier chain
 
 Order remains **Bloom → Mask → Barrel → Bezel**. Bloom precedes barrel so the glow curves with the glass. Apply the chain once to the picture container, not the window or AppKit terminal.
 
-The [Phase 1 experiment](docs/phase-1-findings.md) established that putting the AppKit representable under SwiftUI shader modifiers removed it from the window. Keep InputStage outside that chain. With CRT enabled, the terminal host is transparent and PictureStage renders its mirror, caret and row glow. With CRT disabled, the same terminal host draws directly; mirror captures, mirrored cursor animation and row-flash work stop. Preserve terminal identity, PTY, focus and selection across mode changes.
+The [Phase 1 experiment](docs/phase-1-findings.md) established that putting the AppKit representable under SwiftUI shader modifiers removed it from the window. Keep `InputStage` outside that chain. With CRT enabled, the terminal host is transparent and `PictureStage` renders its mirror, caret, progress and row glow. With CRT disabled, the same terminal host draws directly; mirror captures, mirrored cursor animation and row-flash work stop. Preserve terminal identity, PTY, focus and selection across mode changes.
 
-The mirror follows AppKit invalidations through a window-bound display link. Each reusable backing buffer retains its own dirty regions; clean or hidden terminals pause capture, and those in background tabs keep only their last picture. The buffers are ones that the graphics chip reads directly, because SwiftUI converts any other image for each frame. A buffer is drawn into again only when nobody has its image any more. Scrollbar refresh is bounded after scroll activity; a program that draws in one go (mode 2026) is not such activity. The thin line for a program's progress (OSC 9;4) is drawn over the mirror's picture, like the cursor, so that a moving bar needs no captures. The label that shows where a link leads is redrawn whenever its text changes, and goes when Command is no longer held, wherever it was released. Live resize reuses bitmap capacity and temporarily reduces effect work without changing saved settings. See the [performance implementation notes](docs/performance.md) and [rendering regression tests](DrumTests/TerminalRenderingTests.swift).
+The mirror follows AppKit invalidations through a window-bound display link requesting 60 Hz. This is a scheduling preference, not a measured frame rate. When a program sends synchronized updates (mode 2026) back to back, the mirror can also capture at a completed update boundary if the previous update has waited more than 35 ms. An unchanged scrollbar after an update doesn't trigger extra captures.
+
+Each IOSurface-backed `CVPixelBuffer` tracks its own dirty regions. Its published image still reads the underlying buffer: **never draw into a buffer whose image is still in use**. The store caches up to four slots, usually two. Hidden windows and background tabs pause capture and release the store's slots while retaining the last published picture. This does not suspend the shell or free all tab memory. Live resize reuses spare capacity, pauses wobble and row flashes, and reduces bloom work without changing saved settings.
+
+The cursor and the thin progress line (OSC 9;4) are overlays, so a blink or a moving bar doesn't require a new terminal bitmap. The mirror redraws the link label when its text changes and removes it when Command is released, even in another app. See the [current capture notes and CPU measurements](docs/performance.md#fourth-pass--programs-such-as-btop-2026-12-30), [buffer tests](DrumTests/TerminalBitmapStoreTests.swift) and [rendering tests](DrumTests/TerminalRenderingTests.swift).
 
 Window-point hit-testing now maps through the same barrel/wobble source-coordinate function and stage insets as the picture, using shared frame time. Selection, drag, links and mouse reports have native-event and actual-Metal computation coverage at ordinary and ribbon backing sizes; [physical-panel and actual-present-frame alignment remain unverified](docs/pointer-mapping-20261005.md). Input-method changes explicitly invalidate an idle mirror after SwiftTerm updates or removes composition. Candidate screen geometry is tested; real candidate-popup acceptance remains open. Bitmap-capture timing does not measure user-visible input latency.
 
 ### 5.1 Persistence
 
-Shipping persistence is cursor and new-text glow: changed rows receive an 80 ms glyph-masked flash, and the blinking block cursor has a 2 Hz cycle. Glow and wobble share a timeline; cursor blinking does not require a terminal bitmap redraw.
+Drum uses a brief glow, not previous-frame persistence. When following live output, changes covering less than 60% of the rows get an 80 ms glyph-masked flash. Glow and wobble share a timeline. A blinking, focused CRT cursor has a 2 Hz cycle.
 
 True persistence remains optional only if the existing effect looks flat on the real panel. The original concept blends current and previous frames (`current + 0.86 × previous`) in a Metal path. It would require a separately verified rendering design; adding an `MTKView` under the current SwiftUI shader chain is not a validated implementation. Do not introduce a continuous render loop without that need and evidence.
 
 ## 6. Power-on
 
-In each new window and tab and on ⌘R, play the 700 ms flyback/reveal; on ordinary quit, play the 300 ms reverse transition everywhere. [PowerOnTransition.swift](Drum/CRT/PowerOnTransition.swift) supplies the transition. Power cycling is for the terminal in front and preserves its session. The boot tone sounds at launch and on ⌘R, but not for further windows and tabs; hum and flyback whine go on until the last one is off.
+In each new window and tab and on ⌘R, play the 700 ms flyback/reveal; on ordinary quit, play the 300 ms reverse transition everywhere. [PowerOnTransition.swift](Drum/CRT/PowerOnTransition.swift) is separate from the CRT effect switch. Power cycling is for the terminal in front and preserves its running session. If enabled, the boot tone sounds at first power-on and on ⌘R, not for additional windows and tabs. Hum and flyback whine are shared until the last terminal powers off or Drum becomes inactive.
 
 With system Reduce Motion requested, pause continuous wobble and use a restrained 150 ms power fade without flyback or vertical scaling. This rendering policy is transient and preserves saved artistic settings; necessary terminal updates continue. [Hosted RootView checks](docs/reduced-motion-followup-20261005.md) verify live injected policy changes and the current uninjected OS value while preserving the PTY, selection and saved settings. A recorded actual system-preference change and visual transition exercise remains open.
 
@@ -146,29 +172,45 @@ Ordinary quit uses cancel → power-off → terminate again because `.terminateL
 
 ## 7. Settings
 
-The Settings window opens 748 points high, or as high as its display allows. Its height can be changed, and every tab scrolls. Appearance settings are live. Appearance contains colour mode, phosphor preset/custom colour, bloom, brightness, curvature, wobble, scanline, grille, vignette and bezel controls, plus CRT/animation toggles and font/size. Disabling animation stops continuous wobble; necessary input-driven drawing still occurs. Backing scale and transient resize quality come from runtime state, not a user slider.
+Settings (⌘,) opens at 500 × 748 points or as high as the display allows. Its height can be changed, and all four tabs scroll. `AppState` persists shared preferences as JSON through `SettingsStore` over UserDefaults. The Dock-bell and clipboard switches use `@AppStorage` directly in `TerminalSettingsView`.
 
-Profiles provides Vintage Amber, Green Screen, Cool White and Daily Driver factory appearances, plus named user profiles. Apply Profile explicitly replaces appearance settings and keeps the current shell and sound settings. Restore Unsaved Look brings back the last look that a profile or a tube reset replaced and that no profile holds, until Drum quits. A new or imported profile whose name is taken gets a number after it. Save Current Appearance creates a separate user profile, and Update Selected Profile, after asking, puts the current look into the selected one; factory profiles cannot be removed. JSON interchange uses `drum.appearance` version 1, excludes runtime scale, sound and shell settings, rejects invalid tuning/names/unsupported versions, and falls back to system monospace for unknown font IDs. Files are limited to 64 KB and storage to 64 user profiles. Import adds a profile without applying it or overwriting existing records. The OS file exporter handles destination/overwrite selection.
+### Appearance
 
-The motion toggle is labelled **Sync wobble** and makes no presentation-FPS promise. CRT-off disables effect-only bloom/tube controls with an explanation; font and phosphor colour remain usable and stored tuning survives the mode switch.
+Live controls cover colour mode, phosphor preset/custom colour, bloom, brightness, curvature on each axis, wobble, scanlines, grille, vignette, bezel radius, font and size. The initial look is Vintage Amber with CRT and **Sync wobble** on. Disabling wobble stops continuous motion, not cursor blinking, power transitions or necessary updates. Backing scale and transient resize quality come from runtime state, not a user slider.
 
-AppState persists through a typed JSON `SettingsStore` over UserDefaults, not `@AppStorage` on AppState. CRT decoding tolerates missing keys; preserve saved choices when adding fields. Sound preferences are independent of appearance.
+Turning **CRT effect** off disables bloom and tube controls with an explanation. Font, phosphor colour and colour mode remain usable, and stored tuning survives the switch. **Reset tube to defaults** keeps the phosphor (including its bloom settings), colour mode, face and size. Persisted CRT settings tolerate missing keys; preserve saved choices when adding fields.
 
-Sound provides five independent opt-in effects, volume and finite previews, plus mains/flyback frequency choices. Parsed incoming BEL rings the bell; Ctrl-G is input to the running program, which decides whether to emit BEL. Key clicks exclude command shortcuts, paste, responses and unfocused events. Stop audio while inactive or powered off, bound simultaneous voices, and keep synthesis/file work off input and redraw paths. Fidelity limits and the deliberate 125 ms boot approximation are documented in [sound.md](docs/sound.md).
+### Profiles
+
+The four [factory appearances](README.md#appearance-and-profiles) are read-only. **Apply Profile** replaces appearance across all terminals without changing the shells, terminal preferences or sound. If no profile holds the look replaced by a profile or a tube reset, **Restore Unsaved Look** can bring it back. Drum keeps only the last such look, until quit.
+
+**Save Current Appearance** adds a user profile. **Update Selected Profile…** and **Remove…** require confirmation. Saving or importing an existing name adds a numeric suffix. **Export Selected…** exports the selected profile, not the current sliders. **Import JSON…** adds a new profile without applying it or overwriting another.
+
+The [JSON format](Drum/Settings/AppearanceProfile.swift) is `drum.appearance` version 1 with `name` and `appearance` (CRT, preset, font and size). It excludes local IDs, runtime display scale, sound, terminal settings and launch commands. [Validation](Drum/Settings/ProfileValidation.swift) rejects invalid tuning, unsupported versions and names outside 1–64 characters or containing controls. An unknown font ID falls back to system monospace. Imports are limited to 64 KiB and storage to 64 user profiles. If a stored record is unreadable, Drum loads the valid ones and keeps the original data for recovery.
+
+### Sound
+
+Five independent opt-in effects have volume and finite previews, plus mains/flyback frequency choices. Parsed incoming BEL rings the bell; Ctrl-G is input to the running program, which decides whether to emit BEL. Key clicks exclude command shortcuts, paste, responses and unfocused events. Stop audio while inactive or powered off, bound simultaneous voices, and keep synthesis/file work off input and redraw paths. Fidelity limits and the deliberate 125 ms boot approximation are documented in [sound.md](docs/sound.md).
 
 The currently previewed sound shows Playing/Stop state with accessible feedback. A sound at volume zero has no preview. Completion follows actual playback state with a finite watchdog; replacement, failure, leaving Settings, deactivation and power-off clear it.
 
+### Terminal
+
+**Use Option as Meta key** starts on and **Scrollback** starts at 500 lines. **Show bells in the Dock** starts on independently of audible BEL: the first bell while Drum is inactive bounces the Dock icon once and leaves a badge until Drum is active again. **Allow programs to write to the clipboard** starts off. See [terminal output policies](#terminal-output-and-the-mac).
+
 ## 8. Phases and gates
 
-The original acceptance criteria remain. Implementation completion and a passing test suite do not alone close these gates.
+The original acceptance criteria remain. Implementation, regression coverage and illustrative screenshots do not alone close these gates.
 
-| Phase | Deliverable | Gate | Evidence/status as of 2026-10-05 |
+| Phase | Deliverable | Gate | Evidence/status as of 2026-12-30 |
 | --- | --- | --- | --- |
-| **1** | Xcode project, SwiftTerm running a shell in a black window, bundled bitmap font, phosphor colour theme. | Can run `claude` in it and work normally for 10 min. Resize, copy, paste all correct. | Implemented; historical visual checks and current rendering tests supply partial evidence. A recorded complete 10-minute acceptance exercise is not present. |
-| **2** | `CRT.metal` + `CRTEffect` on the terminal; Settings with live sliders; power-on. | 60 fps with wobble on (Instruments) at 2560×720; text legible; keyboard and mouse still correct under curvature; screenshot in `docs/`. | Implemented with partial visual/test evidence. Sustained 60 fps and input-to-presentation timing remain unverified. No acceptance screenshot is currently stored in `docs/`. |
+| **1** | Xcode project, SwiftTerm running a shell in a black window, bundled bitmap font, phosphor colour theme. | Can run `claude` in it and work normally for 10 min. Resize, copy, paste all correct. | Implemented; **open**. [Window](DrumTests/MainWindowTests.swift), [rendering](DrumTests/TerminalRenderingTests.swift) and [paste](DrumTests/TerminalPasteTests.swift) checks cover parts of the exercise. No complete 10-minute run is recorded. |
+| **2** | `CRT.metal` + `CRTEffect` on the terminal; Settings with live sliders; power-on. | 60 fps with wobble on (Instruments) at 2560×720; text legible; keyboard and mouse still correct under curvature; screenshot in `docs/`. | Implemented; **open**. [Screenshots](README.md#screenshots) and [pointer checks](docs/pointer-mapping-20261005.md) aren't [physical-panel acceptance](docs/visual-acceptance-20261005.md). The [retained run](docs/benchmarks/2026-10-05-presentation-workflow/presentation/validation.json) lacks the target panel and a validated presentation track. |
 | **3** *(optional)* | True persistence via `MTKView`. | Only if Phase 2 looks flat on the real panel. | Deferred; no evidence requires this optional phase. Its rendering integration needs separate verification (§5.1). |
 
-Phase 2 is the intended shipping experience for the panel. [Performance results](docs/performance-benchmark.md) measure CPU/preparation/scheduling, not presentation. [Sound verification](docs/sound.md) records its own fidelity limits.
+Phase 2 is the intended experience for the panel. Neither the [CPU measurements](docs/performance.md#fourth-pass--programs-such-as-btop-2026-12-30) nor the [capture and scheduling benchmark](docs/performance-benchmark.md) measures [presentation](docs/performance-presentation-20261005.md). Sustained 60 fps and input-to-screen latency remain unverified.
+
+Separate checks remain open for live [input-method candidates](docs/input-method-20261005.md), [spoken VoiceOver](docs/accessibility-20261005.md), [system Reduce Motion changes](docs/reduced-motion-followup-20261005.md) and [signed distribution](docs/distribution.md). The [AppIntents metadata warning](docs/build-warning-followup-20261005.md) also appeared in the [December builds](CONTRIBUTING.md#verification); those builds do not meet the zero-warning requirement.
 
 ## 9. Agent workflow
 
