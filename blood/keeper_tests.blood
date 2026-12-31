@@ -1,0 +1,106 @@
+namespace drum
+
+/// Twenty columns by six rows.
+priv fn small(text: str) -> Pane {
+    let p = Pane.new(Crt { enabled: false })
+    let _ = p.arrange(Size { w: 256.0, h: 140.0 }, 1.0, Cell { w: 10, h: 20 })
+    p.feed(std.bytes.of_str(text), 0.0)
+    p
+}
+
+priv fn spot(row: u64, col: u64) -> Spot { Spot { row, col } }
+
+priv fn Pane.take(mut p: Pane, a: Spot, b: Spot) { p.pick(.Some((a, b))) }
+
+/// Lets the looks that follow output happen.
+priv fn look(mut p: Pane, from: f64) { for i in 1..8 { p.look_at_selection(from + i.to_f64() * 0.11) } }
+
+test "a selection stays on its text while programs print" {
+    let p = small("one\r\ntwo words\r\nthree")
+    p.take(spot(1, 0), spot(1, 2))
+    p.feed("\r\nmore\r\n${"line\r\n".repeat(20)}", 1.0)
+    look(mut p, 1.0)
+    assert p.picked_text() == "two" && p.picked() == .Some((spot(1, 0), spot(1, 2)))
+    // Once its lines have left the history there is nothing left to copy.
+    p.feed("line\r\n".repeat(600), 2.0)
+    assert p.picked().is_none() && !p.has_picked_text()
+}
+
+test "copy never takes what a program has written over the selection" {
+    let p = small("one\r\ntwo words\r\nthree")
+    p.take(spot(1, 0), spot(1, 8))
+    p.feed("\u{1B}[2;1Hevil text", 1.0)
+    assert p.picked_text() == "two words"
+    p.look_at_selection(1.1)
+    assert p.picked_text() == "two words" && p.picked().is_some()
+    p.look_at_selection(1.25)
+    assert p.picked().is_none() && p.picked_text() == ""
+}
+
+test "a line erased and written again keeps its selection" {
+    let p = small("one\r\ntwo words\r\nthree")
+    p.take(spot(1, 0), spot(1, 8))
+    p.feed("\u{1B}[2;1H\u{1B}[2K", 1.0)
+    p.look_at_selection(1.1)
+    p.feed("\u{1B}[2;1Htwo words", 1.15)
+    look(mut p, 1.15)
+    assert p.picked_text() == "two words"
+}
+
+test "a held picture ends nothing until it shows" {
+    let p = small("one\r\ntwo words")
+    p.take(spot(1, 0), spot(1, 2))
+    p.feed("\u{1B}[?2026h\u{1B}[2J", 1.0)
+    for i in 1..6 { p.look_at_selection(1.0 + i.to_f64() * 0.11) }
+    assert p.picked_text() == "two"
+    p.feed("\u{1B}[2;1Htwo\u{1B}[?2026l", 1.6)
+    look(mut p, 1.6)
+    assert p.picked_text() == "two"
+}
+
+test "another screen, clearing and new sizes" {
+    let p = small("one\r\ntwo words")
+    p.take(spot(0, 0), spot(0, 2))
+    p.feed("\u{1B}[?1049h", 1.0)
+    assert p.picked().is_none()
+    p.feed("\u{1B}[?1049l", 1.1)
+    assert p.picked().is_none()
+    p.take(spot(1, 4), spot(1, 8))
+    p.feed("\u{1B}[H\u{1B}[2J\u{1B}[3J", 1.2)
+    look(mut p, 1.2)
+    assert p.picked().is_none()
+}
+
+test "a program that reads the mouse doesn't end a selection by printing" {
+    let p = small("\u{1B}[?1000h\u{1B}[?1006hone\r\ntwo")
+    p.take(spot(1, 0), spot(1, 2))
+    p.feed("\u{1B}[1;1Hnew", 1.0)
+    look(mut p, 1.0)
+    assert p.picked_text() == "two"
+}
+
+test "what is highlighted is what is copied" {
+    let p = small("a漢字b\r\n\r\nend   \r\n")
+    p.take(spot(0, 2), spot(0, 3))
+    assert p.picked() == .Some((spot(0, 1), spot(0, 4))) && p.picked_text() == "漢字"
+    p.take(spot(0, 0), spot(2, 19))
+    assert p.picked_text() == "a漢字b\n\nend   "
+    p.take(spot(1, 0), spot(1, 5))
+    assert p.picked_text() == "" && !p.has_picked_text()
+    p.take(spot(2, 1), spot(2, 1))
+    assert p.has_picked_text()
+}
+
+test "rows a program has rewritten are lines of their own" {
+    let p = small("abcdefghijklmnopqrstuvwxyz\u{1B}[1;1Hshort\u{1B}[K")
+    p.take(spot(0, 0), spot(1, 19))
+    assert p.picked_text() == "short\nuvwxyz"
+    assert line_at(screen(p.term), 1) == (spot(1, 0), spot(1, 19))
+    let whole = small("abcdefghijklmnopqrstuvwxyz\r\nx")
+    whole.take(spot(0, 0), spot(1, 19))
+    assert whole.picked_text() == "abcdefghijklmnopqrstuvwxyz"
+    // A wide character that had no room leaves one column free.
+    let wide = small("abcdefghijklmnopqrs漢x")
+    wide.take(spot(0, 0), spot(1, 19))
+    assert wide.picked_text() == "abcdefghijklmnopqrs漢x"
+}

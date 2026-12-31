@@ -1,0 +1,62 @@
+/// Colours. In monochrome the ANSI slots become brightness steps of one phosphor; in colour
+/// mode the hues stay.
+namespace drum
+
+/// Coloured output is most of what is on screen, so the floor is high: black stays visible on
+/// a black tube, and bright still steps up.
+pub const ANSI_BRIGHTNESS: [f32; 16] = [
+    0.42, 0.82, 0.88, 0.94, 0.78, 0.84, 0.90, 0.96,
+    0.52, 0.92, 0.96, 1.00, 0.88, 0.94, 0.98, 1.00,
+]
+
+@derive(Copy, Eq, Show)
+pub struct Rgba { pub r: f32, pub g: f32, pub b: f32, pub a: f32 = 1.0 }
+
+pub const BLACK: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0 }
+
+pub fn Rgba.of(c: vt.Rgb) -> Rgba {
+    Rgba { r: c.r.to_f32() / 255.0, g: c.g.to_f32() / 255.0, b: c.b.to_f32() / 255.0 }
+}
+
+pub fn Rgba.faded(c: Rgba, a: f32) -> Rgba { Rgba { a: c.a * a, ..c } }
+
+pub fn Phosphor.rgba(p: Phosphor, brightness: f32) -> Rgba {
+    Rgba { r: unit(p.red * brightness), g: unit(p.green * brightness), b: unit(p.blue * brightness) }
+}
+
+priv fn byte_of(x: f32) -> u8 { std.f32.round(unit(x) * 255.0).to_u8() }
+
+priv fn rgb_of(p: Phosphor, brightness: f32) -> vt.Rgb {
+    vt.Rgb.new(byte_of(p.red * brightness), byte_of(p.green * brightness), byte_of(p.blue * brightness))
+}
+
+/// xterm's own sixteen, the ones the Swift app keeps in colour mode.
+pub const XTERM: [vt.Rgb; 16] = [
+    vt.Rgb { r: 0, g: 0, b: 0 }, vt.Rgb { r: 205, g: 0, b: 0 },
+    vt.Rgb { r: 0, g: 205, b: 0 }, vt.Rgb { r: 205, g: 205, b: 0 },
+    vt.Rgb { r: 0, g: 0, b: 238 }, vt.Rgb { r: 205, g: 0, b: 205 },
+    vt.Rgb { r: 0, g: 205, b: 205 }, vt.Rgb { r: 229, g: 229, b: 229 },
+    vt.Rgb { r: 127, g: 127, b: 127 }, vt.Rgb { r: 255, g: 0, b: 0 },
+    vt.Rgb { r: 0, g: 255, b: 0 }, vt.Rgb { r: 255, g: 255, b: 0 },
+    vt.Rgb { r: 92, g: 92, b: 255 }, vt.Rgb { r: 255, g: 0, b: 255 },
+    vt.Rgb { r: 0, g: 255, b: 255 }, vt.Rgb { r: 255, g: 255, b: 255 },
+]
+
+/// Change the tube's own colours and keep whatever a program has set for itself.
+pub fn apply_theme(mut p: vt.Palette, crt: Crt) {
+    let base = XTERM
+    if crt.colour_mode == .Monochrome {
+        for i in 0..16 { base[i] = rgb_of(crt.phosphor, ANSI_BRIGHTNESS[i]) }
+    }
+    p.base_ansi = base
+    p.base_fg = rgb_of(crt.phosphor, 1.0)
+    p.base_bg = vt.Rgb.new(0, 0, 0)
+    p.base_cursor = rgb_of(crt.phosphor, 1.0)
+}
+
+/// Selected text sits on a dimmed phosphor.
+pub fn Crt.selection_background(c: Crt) -> Rgba { c.phosphor.rgba(0.45) }
+
+/// The tube's gain and bloom lift that background well clear of black text. Drawn directly, only
+/// white is readable on every phosphor.
+pub fn Crt.selection_text(c: Crt) -> Rgba { if c.enabled { BLACK } else { Rgba { r: 1.0, g: 1.0, b: 1.0 } } }

@@ -1,0 +1,64 @@
+namespace drum
+
+priv fn text_of_range(t: vt.Terminal, range: (Spot, Spot)) -> str {
+    let c = vt.Terminal.new(t.rows(), t.cols())
+    let _ = c
+    vt.selection_extract_text(screen(t), selection_of(range.0, range.1))
+}
+
+priv fn filled(cols: u64, text: str) -> vt.Terminal {
+    let t = vt.Terminal.new(6, cols)
+    t.feed_str(text)
+    t
+}
+
+test "double click takes names, spaces, wide characters and bracketed expressions" {
+    let t = filled(60, "run my-file_1.txt   f(a, [b(c)] d) é漢字x\r\nif {\r\n  x ()\r\n}\r\n(")
+    let s = screen(t)
+    assert text_of_range(t, word_at(s, Spot { row: 0, col: 8 })) == "my-file_1.txt"
+    assert word_at(s, Spot { row: 0, col: 18 }) == (Spot { row: 0, col: 17 }, Spot { row: 0, col: 19 })
+    assert text_of_range(t, word_at(s, Spot { row: 0, col: 21 })) == "(a, [b(c)] d)"
+    assert text_of_range(t, word_at(s, Spot { row: 0, col: 33 })) == "(a, [b(c)] d)"
+    assert text_of_range(t, word_at(s, Spot { row: 0, col: 37 })) == "é漢字x"
+    assert word_at(s, Spot { row: 1, col: 3 }).1 == Spot { row: 3, col: 0 }
+    assert word_at(s, Spot { row: 4, col: 0 }) == (Spot { row: 4, col: 0 }, Spot { row: 4, col: 0 })
+}
+
+test "words and lines continue across a soft wrap only" {
+    let t = filled(5, "abcdefgh ij\r\nkl")
+    let s = screen(t)
+    assert word_at(s, Spot { row: 0, col: 1 }) == (Spot { row: 0, col: 0 }, Spot { row: 1, col: 2 })
+    assert line_at(s, 1) == (Spot { row: 0, col: 0 }, Spot { row: 2, col: 4 })
+    assert line_at(s, 3) == (Spot { row: 3, col: 0 }, Spot { row: 3, col: 4 })
+}
+
+test "dragging selects between characters, in either direction" {
+    let t = filled(10, "0123456789abc")
+    let s = screen(t)
+    let aim = Aim { at: Spot { row: 0, col: 2 }, past: false }
+    assert char_range(s, aim, aim) == .None
+    assert char_range(s, aim, Aim { past: true, ..aim }) == .Some((aim.at, aim.at))
+    let far = Aim { at: Spot { row: 0, col: 5 }, past: false }
+    let want: Option<(Spot, Spot)> = .Some((Spot { row: 0, col: 2 }, Spot { row: 0, col: 4 }))
+    assert char_range(s, aim, far) == want && char_range(s, far, aim) == want
+    let wrap = char_range(s, Aim { at: Spot { row: 0, col: 9 }, past: true }, Aim { at: Spot { row: 1, col: 1 }, past: true })
+    assert wrap == .Some((Spot { row: 1, col: 0 }, Spot { row: 1, col: 1 }))
+}
+
+test "extending keeps the first word whichever way it goes" {
+    let t = filled(40, "one two three four")
+    let s = screen(t)
+    let seed = seed_for(s, Spot { row: 0, col: 5 }, 2) ?? Seed { grain: .Char, first: Spot { row: 9, col: 9 }, last: Spot { row: 9, col: 9 } }
+    assert text_of_range(t, extend(s, seed, Spot { row: 0, col: 15 })) == "two three four"
+    assert text_of_range(t, extend(s, seed, Spot { row: 0, col: 1 })) == "one two"
+    assert text_of_range(t, extend(s, seed, Spot { row: 0, col: 5 })) == "two"
+    assert seed_for(s, Spot { row: 0, col: 0 }, 1) == .None
+}
+
+test "highlighted columns cover first, middle and last rows" {
+    let sel: Option<vt.Selection> = .Some(selection_of(Spot { row: 4, col: 3 }, Spot { row: 6, col: 1 }))
+    assert selected_on(sel, 3, 10) == .None && selected_on(sel, 4, 10) == .Some((3, 10))
+    assert selected_on(sel, 5, 10) == .Some((0, 10)) && selected_on(sel, 6, 10) == .Some((0, 2))
+    assert selected_on(.None, 5, 10) == .None
+    assert edge_speed(0, 24) == 1 && edge_speed(4, 24) == 3 && edge_speed(7, 24) == 10 && edge_speed(20, 24) == 24
+}

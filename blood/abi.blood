@@ -1,0 +1,421 @@
+/// The C calls the Mac host makes. Each one finds the app behind its handle, hands over plain
+/// numbers and UTF-8, and returns plain numbers. Text comes back in two steps: a call that
+/// makes it returns its length, then `drum_take` copies it out.
+namespace drum
+
+priv fn utf8(b: [u8]) -> str { std.bytes.Bytes.from_vec(b.to_vec()).into_str_lossy() }
+
+priv fn App.answer(mut a: App, text: [u8]) -> u64 {
+    a.reply.clear()
+    a.reply.push_bytes(text)
+    text.len()
+}
+
+@export("drum_open")
+pub fn abi_open(opening: [u8]) -> u64 {
+    provide { pty.PtySys, std.os.Libc } {
+        let (place, saved) = read_opening(opening)
+        match move std.hot.try_box_new<App>(App.new(move place, saved)) {
+            .Ok(h) => h,
+            .Err(a) => {
+                App.finish(move a)
+                0
+            },
+        }
+    }
+}
+
+@export("drum_close")
+pub fn abi_close(h: u64) {
+    provide { pty.PtySys, std.os.Libc } {
+        match move std.hot.try_box_into_inner<App>(h) { .Some(a) => App.finish(move a), .None => {} }
+    }
+}
+
+@export("drum_take")
+pub fn abi_take(h: u64, mut out: [u8]) -> u64 {
+    std.hot.with_box<App, u64>(h) { a =>
+        let n = std.num.min(out.len(), a.reply.len())
+        let from = a.reply.view_of()
+        for i in 0..n { out[i] = from[i] }
+        n
+    }
+}
+
+// The shell.
+
+@export("drum_fd")
+pub fn abi_fd(h: u64) -> i32 { std.hot.with_box<App, i32>(h) { a => a.fd() } }
+
+@export("drum_pid")
+pub fn abi_pid(h: u64) -> u32 { std.hot.with_box<App, u32>(h) { a => a.pid() } }
+
+/// Read what the shell wrote. True when there is more waiting.
+@export("drum_read")
+pub fn abi_read(h: u64, now: f64) -> bool {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, bool>(h) { mut a => a.read(now) } }
+}
+
+@export("drum_tick")
+pub fn abi_tick(h: u64, now: f64) {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.tick(now) } }
+}
+
+/// Seconds until the next thing to do; 0 for the next frame, negative for never.
+@export("drum_next")
+pub fn abi_next(h: u64, now: f64) -> f64 { std.hot.with_box<App, f64>(h) { a => a.next(now) } }
+
+/// Answers a `look`: the shell's process, its name, the name of the program in front, whether that is
+/// in the shell's own process group, and the shell's folder with what tells it from others.
+@export("drum_saw")
+pub fn abi_saw(h: u64, now: f64, pid: u32, shell: [u8], program: [u8], shells_group: bool, path: [u8], file: [u8]) {
+    let seen = Seen { pid, shell: utf8(shell), program: utf8(program), shells_group, path: utf8(path), file: utf8(file) }
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.saw(seen, now) }
+}
+
+/// Answers a `check`: whether the folder is still the same and can be entered, and whether the login
+/// shell is a program that can run.
+@export("drum_checked")
+pub fn abi_checked(h: u64, now: f64, folder: bool, shell: bool) {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.checked(folder, shell, now) } }
+}
+
+// Input.
+
+/// `action` is 0 for down, 1 for a repeat, 2 for up. Answers KEY_IGNORED, KEY_TAKEN or KEY_COMPOSE.
+@export("drum_key")
+pub fn abi_key(h: u64, now: f64, code: u32, mods: u32, action: u32, text: [u8], shifted: [u8], base: [u8], plain: [u8]) -> u32 {
+    let k = KeyPress {
+        code, mods, text: utf8(text), shifted: utf8(shifted), base: utf8(base), plain: utf8(plain)
+        action: if action == 2 { .Release } else if action == 1 { .Repeat } else { .Press }
+    }
+    provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, u32>(h) { mut a => a.key(k, now) } }
+}
+
+@export("drum_modifier")
+pub fn abi_modifier(h: u64, now: f64, code: u32, mods: u32) {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        std.hot.with_box_mut<App, ()>(h) { mut a => a.modifier(code, mods, now) }
+    }
+}
+
+@export("drum_insert")
+pub fn abi_insert(h: u64, now: f64, text: [u8]) {
+    provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.insert(utf8(text), now) } }
+}
+
+/// Text still being composed, with the caret inside it counted in characters.
+@export("drum_compose")
+pub fn abi_compose(h: u64, text: [u8], caret: u64) {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.compose(utf8(text), caret) }
+}
+
+@export("drum_paste")
+pub fn abi_paste(h: u64, text: [u8]) {
+    provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.paste(utf8(text)) } }
+}
+
+/// Paths separated by NUL. False when they are refused.
+@export("drum_drop")
+pub fn abi_drop(h: u64, paths: [u8]) -> bool {
+    let all: Vec<str> = []
+    for p in utf8(paths).split("\u{0}") { all.push(p.clone()) }
+    provide { pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, bool>(h) { mut a => a.drop(all) } }
+}
+
+/// `motion`: 0 down, 1 up, 2 drag, 3 move. `button`: 0 left, 1 middle, 2 right, then the rest.
+/// True when a right click should open the menu.
+@export("drum_pointer")
+pub fn abi_pointer(h: u64, now: f64, motion: u32, button: u32, clicks: u64, mods: u32, x: f32, y: f32) -> bool {
+    let e = Pointer {
+        motion: match motion { 0 => .Down, 1 => .Up, 2 => .Drag, _ => .Move }
+        press: match button { 0 => .Left, 1 => .Middle, 2 => .Right, n => .Other(std.num.min(n, 11).to_u8()) }
+        clicks, at: Point { x, y }, mods, now
+    }
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, bool>(h) { mut a => a.pointer(e) } }
+}
+
+@export("drum_wheel")
+pub fn abi_wheel(h: u64, now: f64, by: f32, precise: bool, mods: u32, x: f32, y: f32) {
+    provide { pty.PtySys, std.os.Libc } {
+        std.hot.with_box_mut<App, ()>(h) { mut a => a.wheel(by, precise, Point { x, y }, mods, now) }
+    }
+}
+
+// State the host reports.
+
+@export("drum_set")
+pub fn abi_set(h: u64, now: f64, what: [u8], on: bool) {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        std.hot.with_box_mut<App, ()>(h) { mut a =>
+            match utf8(what) {
+                "active" => a.activate(on),
+                "focus" => a.focus(on, now),
+                "command" => a.hold_command(on, now),
+                "visible" => a.visible = on,
+                "resizing" => {
+                    a.pane.resizing = on
+                    a.pane.touch()
+                },
+                "reduce_motion" => a.reduce_motion(on),
+                "power" => a.power(on, now),
+                "find" => a.open_find(on),
+                "still_caret" => {
+                    a.pane.still_caret = on
+                    a.pane.touch()
+                },
+                "preview" => if !on { a.end_preview() },
+                _ => {},
+            }
+        }
+    }
+}
+
+@export("drum_double_click")
+pub fn abi_double_click(h: u64, seconds: f64) { std.hot.with_box_mut<App, ()>(h) { mut a => a.pane.mouse.double_click = seconds } }
+
+/// Window size in points, device pixels per point, and the font's cell in device pixels.
+@export("drum_arrange")
+pub fn abi_arrange(h: u64, w: f32, tall: f32, scale: f32, cell_w: u32, cell_h: u32, baseline: f32, underline: f32, thickness: f32) {
+    let cell = Cell { w: std.num.clamp(cell_w, 1, 512), h: std.num.clamp(cell_h, 1, 512), baseline, underline, thickness }
+    provide { pty.PtySys, std.os.Libc } {
+        std.hot.with_box_mut<App, ()>(h) { mut a => a.arrange(Size { w, h: tall }, std.f32.max(scale, 0.5), cell) }
+    }
+}
+
+/// True when the process may end now; otherwise a `quit` effect follows shortly.
+@export("drum_quit")
+pub fn abi_quit(h: u64, now: f64, system: bool) -> bool {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, bool>(h) { mut a => a.ask_quit(system, now) } }
+}
+
+// Drawing.
+
+/// Prepare a frame. FRAME_QUADS, FRAME_GLOW and FRAME_DARK say what the host must redo.
+@export("drum_draw")
+pub fn abi_draw(h: u64, now: f64) -> u32 { std.hot.with_box_mut<App, u32>(h) { mut a => a.draw(now) } }
+
+/// Copies the rectangles, sixteen floats each, and returns how many there are.
+@export("drum_quads")
+pub fn abi_quads(h: u64, mut out: [f32]) -> u64 {
+    std.hot.with_box<App, u64>(h) { a =>
+        let n = std.num.min(out.len(), a.frame.quads.len())
+        let from = a.frame.quads.view_of()
+        for i in 0..n { out[i] = from[i] }
+        a.frame.count()
+    }
+}
+
+@export("drum_uniforms")
+pub fn abi_uniforms(h: u64, now: f64, mut out: [f32]) {
+    std.hot.with_box<App, ()>(h) { a =>
+        let u = a.uniforms(now)
+        for i in 0..std.num.min(out.len(), 28) { out[i] = u[i] }
+    }
+}
+
+/// Each row's glow. Returns the number of rows.
+@export("drum_glow")
+pub fn abi_glow(h: u64, now: f64, mut out: [f32]) -> u64 {
+    std.hot.with_box<App, u64>(h) { a =>
+        let rows = a.pane.term.rows()
+        for i in 0..std.num.min(rows, out.len()) { out[i] = a.pane.glow(i, now) }
+        rows
+    }
+}
+
+/// How wide and tall the atlas texture has to be.
+@export("drum_atlas_side")
+pub fn abi_atlas_side(h: u64) -> u32 { std.hot.with_box<App, u32>(h) { a => a.pane.atlas.side } }
+
+/// Changes when the atlas texture must be cleared.
+@export("drum_atlas")
+pub fn abi_atlas(h: u64) -> u64 { std.hot.with_box<App, u64>(h) { a => a.pane.atlas.generation } }
+
+/// The next glyph to add to the atlas: 0 none, 1 text to shape, 2 finished coverage. `out` gets
+/// x, y, width, height, face, cells and the payload's length; `drum_take` gets the payload.
+@export("drum_job")
+pub fn abi_job(h: u64, mut out: [u32]) -> u32 {
+    if out.len() < 7 { return 0 }
+    std.hot.with_box_mut<App, u32>(h) { mut a =>
+        let .Some(job) = a.pane.atlas.next_job() else { return 0 }
+        let (slot, kind): (Slot, u32) = match job {
+            .Text { slot, text, face, cells } => {
+                out[4] = face.to_u32()
+                out[5] = cells.to_u32()
+                out[6] = a.answer(std.bytes.of_str(text)).to_u32()
+                (slot, 1)
+            },
+            .Shape { slot, coverage } => {
+                out[6] = a.answer(coverage).to_u32()
+                (slot, 2)
+            },
+        }
+        out[0] = slot.x
+        out[1] = slot.y
+        out[2] = slot.w
+        out[3] = slot.h
+        kind
+    }
+}
+
+/// The image at `index` in this frame: `out` gets its id, version, width, height and format
+/// (24 or 32 for raw pixels, 100 for a file). Returns the byte count, or 0 past the last one.
+/// `drum_take` gets the bytes only when `load` is set.
+@export("drum_image")
+pub fn abi_image(h: u64, index: u64, load: bool, mut out: [u64]) -> u64 {
+    if out.len() < 5 { return 0 }
+    std.hot.with_box_mut<App, u64>(h) { mut a =>
+        if index >= a.frame.pictures.len() { return 0 }
+        let p = a.frame.pictures[index]
+        let .Some(at) = a.pane.term.sink.kitty.get_image(p.image) else { return 0 }
+        let (bytes, format) = image_bytes(a.pane.term.sink.kitty.images[at].root)
+        out[0] = p.image.to_u64()
+        out[1] = p.version
+        out[2] = a.pane.term.sink.kitty.images[at].width.to_u64()
+        out[3] = a.pane.term.sink.kitty.images[at].height.to_u64()
+        out[4] = format
+        if load { a.answer(bytes) } else { bytes.len() }
+    }
+}
+
+/// The caret in points on the curved glass, for an input method's window: x, y, w, h.
+@export("drum_caret")
+pub fn abi_caret(h: u64, now: f64, mut out: [f32]) {
+    if out.len() < 4 { return }
+    std.hot.with_box<App, ()>(h) { a =>
+        let b = a.pane.caret_points()
+        let p = a.pane.shown_at(Point { x: b.x, y: b.y }, now)
+        out[0] = p.x
+        out[1] = p.y
+        out[2] = b.w
+        out[3] = b.h
+    }
+}
+
+// Text, menus and settings.
+
+/// Makes a text ready for `drum_take` and returns its length. `what` is `effects`, `selection`,
+/// `find`, `find_seed`, `export`, `export_name`, `access`, `title` or `form:` and a tab.
+@export("drum_text")
+pub fn abi_text(h: u64, what: [u8]) -> u64 {
+    std.hot.with_box_mut<App, u64>(h) { mut a =>
+        let name = utf8(what)
+        let text = match name {
+            "effects" => a.take_effects(),
+            "selection" => a.pane.picked_text(),
+            "find" => a.pane.find.status(),
+            "find_seed" => a.find_seed(),
+            "export" => a.export_profile(),
+            "export_name" => a.export_name(),
+            "access" => {
+                a.refresh_access()
+                a.access.text.clone()
+            },
+            "title" => a.title.clone(),
+            "tabs" => tabs_json(),
+            _ => if name.starts_with("form:") { a.form(name[5..name.len()]) } else { "" },
+        }
+        a.answer(std.bytes.of_str(text))
+    }
+}
+
+/// The font wanted: 0, 1 or 2 for the face, and its size through `size`.
+@export("drum_font")
+pub fn abi_font(h: u64, mut size: f32) -> u32 {
+    std.hot.with_box<App, u32>(h) { a =>
+        size = a.look.size
+        match a.look.face { .GlassTTY => 0, .IbmVGA => 1, .System => 2 }
+    }
+}
+
+@export("drum_command")
+pub fn abi_command(h: u64, now: f64, name: [u8]) {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } { std.hot.with_box_mut<App, ()>(h) { mut a => a.command(utf8(name), now) } }
+}
+
+@export("drum_can")
+pub fn abi_can(h: u64, name: [u8]) -> bool { std.hot.with_box<App, bool>(h) { a => a.can(utf8(name)) } }
+
+/// Whether a menu switch is on.
+@export("drum_is")
+pub fn abi_is(h: u64, name: [u8]) -> bool {
+    std.hot.with_box<App, bool>(h) { a =>
+        match utf8(name) { "option_as_meta" => a.meta, "find" => a.pane.find.open, "find_low" => a.find_is_low(), "running" => a.shell.running, "busy" => a.busy, "quitting" => !(a.quit is .No)
+            "program_mouse" => a.pane.term.modes().mouse_tracking != .None, "link" => a.pane.hover.is_some(), "kitty" => !a.pane.term.kitty_flags().is_empty(), _ => false }
+    }
+}
+
+@export("drum_change")
+pub fn abi_change(h: u64, now: f64, id: [u8], value: [u8]) {
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.change(utf8(id), utf8(value), now) }
+}
+
+/// Save the current look (`file` empty) or import one, under a new id. Returns the length of
+/// what went wrong; 0 when nothing did.
+@export("drum_profile")
+pub fn abi_profile(h: u64, id: [u8], file: [u8], importing: bool) -> u64 {
+    std.hot.with_box_mut<App, u64>(h) { mut a =>
+        let trouble = if importing { a.import_profile(file, utf8(id)) } else { a.save_current(utf8(id)) }
+        a.answer(std.bytes.of_str(trouble))
+    }
+}
+
+/// `options`: 1 match case, 2 regular expression, 4 whole words.
+@export("drum_search")
+pub fn abi_search(h: u64, now: f64, query: [u8], options: u32) {
+    let o = FindOptions { case_sensitive: options & 1 != 0, pattern: options & 2 != 0, whole_word: options & 4 != 0 }
+    std.hot.with_box_mut<App, ()>(h) { mut a => a.search(utf8(query), o, now) }
+}
+
+// Sound. `sound` is its place in SOUNDS.
+
+@export("drum_wav")
+pub fn abi_wav(h: u64, sound: u64) -> u64 {
+    if sound >= 5 { return 0 }
+    std.hot.with_box_mut<App, u64>(h) { mut a => a.answer(a.audio.settings.wav(SOUNDS[sound]).view_of()) }
+}
+
+@export("drum_sound_failed")
+pub fn abi_sound_failed(h: u64, what: [u8]) {
+    std.hot.with_box_mut<App, ()>(h) { mut a =>
+        let cues: Vec<Cue> = []
+        a.audio.failed(utf8(what), mut cues)
+        a.cues(cues)
+        a.effect("settings", [])
+    }
+}
+
+// VoiceOver, counted in UTF-16 units.
+
+/// `out` gets the text's length, the selection's start and length, the visible start and
+/// length, the caret's line, the number of lines and a number that changes with the text.
+@export("drum_access")
+pub fn abi_access(h: u64, mut out: [u64]) {
+    if out.len() < 8 { return }
+    std.hot.with_box_mut<App, ()>(h) { mut a =>
+        a.refresh_access()
+        let x = [a.access.length, a.access.selected.at, a.access.selected.length, a.access.visible.at, a.access.visible.length, a.access.caret_line, a.access.lines.len(), a.access.revision]
+        for i in 0..8 { out[i] = x[i] }
+    }
+}
+
+@export("drum_access_line")
+pub fn abi_access_line(h: u64, line: u64, mut out: [u64]) -> bool {
+    if out.len() < 2 { return false }
+    std.hot.with_box_mut<App, bool>(h) { mut a =>
+        a.refresh_access()
+        if line >= a.access.lines.len() { return false }
+        out[0] = a.access.lines[line].at
+        out[1] = a.access.lines[line].length
+        true
+    }
+}
+
+@export("drum_access_line_at")
+pub fn abi_access_line_at(h: u64, index: u64) -> u64 {
+    std.hot.with_box_mut<App, u64>(h) { mut a =>
+        a.refresh_access()
+        a.access.line_at(index)
+    }
+}

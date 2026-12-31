@@ -1,0 +1,171 @@
+namespace drum
+
+priv fn pane(text: str) -> Pane {
+    let p = Pane.new(Crt {})
+    let _ = p.arrange(Size { w: 28.0 + 28.0 + 200.0, h: 22.0 + 18.0 + 100.0 }, 1.0, Cell { w: 10, h: 20 })
+    p.focused = true
+    p.feed(std.bytes.of_str(text), 0.0)
+    p
+}
+
+/// Rectangles of one kind: position in cells and colour.
+priv fn boxes(f: Frame, kind: f32) -> Vec<(f32, f32, f32, f32, Rgba)> {
+    let out: Vec<(f32, f32, f32, f32, Rgba)> = []
+    for i in 0..f.count() {
+        let q = f.quads.view_of()[i * QUAD..(i + 1) * QUAD]
+        if q[12] == kind { out.push(((q[0] - 28.0) / 10.0, (q[1] - 22.0) / 20.0, q[2] / 10.0, q[3] / 20.0, Rgba { r: q[8], g: q[9], b: q[10], a: q[11] })) }
+    }
+    out
+}
+
+test "the grid fits inside the glass" {
+    let p = pane("")
+    assert p.term.size() == vt.GridSize.new(5, 20) && p.term.pixel_size() == .Some(vt.PixelSize.new(200, 100))
+    assert grid_for(Size { w: 0.0, h: 0.0 }, 2.0, Cell {}) == (1, 2)
+}
+
+test "text is glyphs, spaces are nothing, and the caret is a block" {
+    let p = pane("ab c")
+    let f = p.draw(0.0)
+    assert boxes(f, GLYPH).len() == 3
+    let fills = boxes(f, FILL)
+    assert fills.len() == 1 && (fills[0].0, fills[0].1, fills[0].2, fills[0].3) == (4.0, 0.0, 1.0, 1.0)
+    assert p.atlas.jobs.len() == 3
+}
+
+test "colours: bold brightens, reverse swaps, dim halves, truecolour stays" {
+    let p = vt.Palette.default_dark()
+    apply_theme(mut p, Crt { colour_mode: .PreserveColours })
+    let st = vt.Style { fg: vt.PackedColor.indexed(1), attrs: vt.ATTR_BOLD }
+    assert ink_of(st, p, false).text == Rgba { r: 1.0, g: 0.0, b: 0.0 } && ink_of(st, p, false).back == .None
+    let rev = vt.Style { bg: vt.PackedColor.rgb(255, 0, 255), attrs: vt.ATTR_REVERSE }
+    assert ink_of(rev, p, false).text == Rgba { r: 1.0, g: 0.0, b: 1.0 }
+    assert ink_of(vt.Style { attrs: vt.ATTR_REVERSE }, p, true).back == .None
+    let dim = vt.Style { fg: vt.PackedColor.rgb(255, 255, 255), attrs: vt.ATTR_DIM }
+    assert ink_of(dim, p, false).text == Rgba { r: 0.5, g: 0.5, b: 0.5 }
+}
+
+test "backgrounds merge into one box and selection covers its cells" {
+    let p = pane("x\u{1B}[41mabc\u{1B}[0my\u{1B}[?25l")
+    p.term.set_selection(selection_of(Spot { row: 0, col: 1 }, Spot { row: 0, col: 2 }))
+    let fills = boxes(p.draw(0.0), FILL)
+    assert fills.len() == 2
+    assert (fills[0].0, fills[0].2) == (1.0, 3.0) && (fills[1].0, fills[1].2) == (1.0, 2.0)
+    assert fills[1].4 == p.crt.selection_background()
+}
+
+test "the caret takes its shape, blinks only when focused, and hollows otherwise" {
+    let p = pane("\u{1B}[5 q")
+    assert boxes(p.draw(0.0), FILL)[0].2 == 0.2 && boxes(p.draw(0.3), FILL).len() == 0
+    p.feed("\u{1B}[4 q", 0.0)
+    assert boxes(p.draw(0.3), FILL)[0].3 == 0.1
+    p.feed("\u{1B}[1 q", 0.0)
+    p.focused = false
+    let f = p.draw(0.3)
+    assert boxes(f, RING).len() == 1 && boxes(f, FILL).len() == 0
+    p.feed("\u{1B}[?25l", 0.0)
+    assert boxes(p.draw(0.0), RING).len() == 0
+}
+
+test "a block caret shows the character under it in black, both halves of a wide one" {
+    let p = pane("漢\u{1B}[1;2H")
+    let f = p.draw(0.0)
+    assert boxes(f, FILL)[0].2 == 2.0 && boxes(f, GLYPH)[1].4 == BLACK
+}
+
+test "double-size lines stretch and hidden or blinked-off text is skipped" {
+    let p = pane("\u{1B}#6A\r\n\u{1B}#3B\r\n\u{1B}#4B\r\n\u{1B}[8mno\u{1B}[0m\u{1B}[5mzz\u{1B}[0m\u{1B}[?25l")
+    let g = boxes(p.draw(0.0), GLYPH)
+    assert g.len() == 5 && g[0].2 == 3.2 && g[1].3 == 1.0
+    assert boxes(p.draw(0.6), GLYPH).len() == 3 && p.has_blinking_text()
+}
+
+test "only a few changed rows glow, and not for long" {
+    let p = pane("one\r\ntwo\r\nthree\r\nfour")
+    p.note_changes(1.0)
+    p.feed("!", 2.0)
+    p.note_changes(2.0)
+    assert p.glow(3, 2.0) == 0.45 && p.glow(0, 2.0) == 0.0 && p.flashing(2.05) && !p.flashing(2.09)
+    p.feed("\r\n\r\n\r\n", 3.0)
+    p.note_changes(3.0)
+    assert !p.flashing(3.0)
+}
+
+test "right-to-left text is laid out by eye and hit by meaning" {
+    let p = pane("ab אבג")
+    let g = boxes(p.draw(0.0), GLYPH)
+    assert g.len() == 5
+    let aim = p.aim(Point { x: 28.0 + 35.0, y: 30.0 })
+    assert aim.at == Spot { row: 0, col: 5 }
+}
+
+test "the scroll bar appears with movement, fades, and can be dragged" {
+    let p = pane("${"x\r\n".repeat(50)}")
+    assert p.scroll_shown(0.0) == 0.0
+    p.scroll(10, 1.0)
+    assert p.scroll_shown(1.1) == 1.0 && p.scroll_shown(3.0) == 0.0 && p.term.viewport_offset() == 10
+    let at = Point { x: 256.0 - 14.0 - 3.0, y: 24.0 }
+    assert p.on_scroll_bar(at, 1.1) && !p.on_scroll_bar(Point { x: 50.0, y: 24.0 }, 1.1)
+    p.drag_scroll_bar(at, 1.2)
+    assert p.term.viewport_offset() == p.term.scrollback_len()
+    p.send("a")
+    assert p.term.viewport_offset() == 0
+}
+
+test "progress, links and composing text are drawn over the screen" {
+    let p = pane("\u{1B}[?25l\u{1B}]9;4;1;50\u{07}")
+    let bar = boxes(p.draw(0.0), FILL)
+    assert bar.len() == 2 && bar[1].2 == 10.0
+    p.expire(16.0)
+    assert boxes(p.draw(16.0), FILL).len() == 0
+    p.hover = .Some(Link { target: "https://x", cells: [Span { row: 0, from: 0, to: 3 }] })
+    assert boxes(p.draw(16.0), GLYPH).len() == 3 + 9
+    p.hover = .None
+    p.feed("\u{1B}[?25h", 16.0)
+    p.marked = "漢a"
+    p.marked_caret = 2
+    assert boxes(p.draw(16.0), GLYPH).len() == 2 + 3
+}
+
+test "images keep their place as the screen scrolls and stay inside the glass" {
+    let p = pane("")
+    let gif = std.bytes.of_str("GIF89a")
+    for x in [40u8, 0, 40, 0] { gif.push(x) }
+    while gif.len() < 40 { gif.push(7u8) }
+    p.feed("a\r\n\u{1B}]1337;File=inline=1:${std.enc.base64_str(gif, .Standard)}\u{07}", 0.0)
+    let f = p.draw(0.0)
+    let i = boxes(f, IMAGE)
+    assert i.len() == 1 && (i[0].0, i[0].1, i[0].2, i[0].3) == (0.0, 1.0, 4.0, 2.0) && f.pictures.len() == 1
+    p.feed("\r\n\r\n\r\n\r\n", 0.0)
+    let j = boxes(p.draw(0.0), IMAGE)
+    assert j.len() == 1 && (j[0].1, j[0].3) == (0.0, 1.0)
+}
+
+test "the atlas starts small and grows until the screen fits" {
+    let p = pane("abc")
+    let _ = p.draw(0.0)
+    assert p.atlas.side == 512
+    let _ = p.arrange(Size { w: 2056.0, h: 940.0 }, 1.0, Cell { w: 100, h: 200 })
+    p.feed("defghijklmn", 0.0)
+    let f = p.draw(0.0)
+    assert p.atlas.side == 1024 && !f.overflow && boxes(f, GLYPH).len() == 14
+}
+
+test "an overflowing atlas is cleared and the frame drawn again" {
+    let p = pane("abc")
+    let _ = p.draw(0.0)
+    let before = p.atlas.generation
+    let _ = p.arrange(Size { w: 2056.0, h: 1940.0 }, 1.0, Cell { w: 400, h: 600 })
+    p.feed("defghijk", 0.0)
+    let _ = p.draw(0.0)
+    assert p.atlas.generation > before + 1
+}
+
+test "one phosphor keeps text readable on coloured backgrounds" {
+    let p = pane("\u{1B}[33;44mhi\u{1B}[0m\u{1B}[37;40m yo\u{1B}[?25l")
+    let f = p.draw(0.0)
+    let g = boxes(f, GLYPH)
+    assert g[0].4 == BLACK && g[2].4 != BLACK && boxes(f, FILL).len() == 1
+    p.set_crt(Crt { colour_mode: .PreserveColours })
+    assert boxes(p.draw(0.0), GLYPH)[0].4 != BLACK
+}

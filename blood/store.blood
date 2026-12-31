@@ -1,0 +1,74 @@
+/// Saved settings, under the same keys and in the same JSON as the Swift app, so either one
+/// opens what the other left.
+namespace drum
+
+pub struct Saved {
+    pub values: Map<str, str>
+    pub clipboard: bool = false
+    pub dock_bell: bool = true
+}
+
+pub fn Saved.none() -> Saved { Saved { values: Map.new() } }
+
+pub fn Saved.get(s: Saved, key: str) -> Option<str> {
+    try { .Some(s.values.get(key)?) } catch { std.NotFound { .. } => .None }
+}
+
+/// A JSON string on its own, as the Swift app stores its choices.
+priv fn bare(s: Option<str>) -> str {
+    let .Some(text) = s else { return "" }
+    text.trim().replace("\"", "")
+}
+
+pub fn Saved.appearance(s: Saved) -> Appearance {
+    let restored: Option<Crt> = .None
+    let vintages: [(str, CrtVintage); 3] = [("crt.v3", .V3), ("crt.v2", .V2), ("crt", .V1)]
+    for (key, vintage) in vintages {
+        if restored.is_none() && s.get(key) is .Some(json) { restored = Crt.restore(std.bytes.of_str(json), vintage) }
+    }
+    let (crt, preset) = reconcile(restored, Preset.parse(bare(s.get("preset"))))
+    let face = Face.parse(bare(s.get("font"))) ?? .GlassTTY
+    let size: Option<f32> = .None
+    if s.get("fontSize") is .Some(json) {
+        let v: Option<std.json.Value> = try { .Some(std.json.Value.parse_bytes(std.bytes.of_str(json))?) } catch { std.json.Bad { .. } => .None }
+        if v is .Some(n) && n.as_f64() is .Some(x) { size = .Some(x.to_f32()) }
+    }
+    Appearance { crt, preset, face, size: face.valid_size(size ?? face.default_size()) }
+}
+
+pub fn Saved.sounds(s: Saved) -> Sounds { Sounds.restore(std.bytes.of_str(s.get("sound.v1") ?? "")) }
+
+/// Whether Option sends Meta, unless it was turned off.
+pub fn Saved.meta(s: Saved) -> bool { bare(s.get("optionAsMeta")) != "false" }
+
+pub fn Saved.history(s: Saved) -> u64 {
+    for n in HISTORIES { if bare(s.get("scrollback")) == "$n" { return n } }
+    HISTORY
+}
+
+pub fn Saved.profiles(s: Saved) -> Vec<Profile> {
+    if s.get("profiles.v1") is .Some(json) { return load_profiles(std.bytes.of_str(json)) }
+    []
+}
+
+/// The host's opening message: where it is and what was saved last time.
+pub fn read_opening(bytes: [u8]) -> (Place, Saved) {
+    let place = Place {}
+    let saved = Saved.none()
+    let v = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => return (place, saved) }
+    place.home = text_of(v, "home") ?? place.home
+    place.hosts = text_of(v, "hosts") ?? ""
+    place.shell = text_of(v, "shell") ?? place.shell
+    place.shell_runs = flag(v, "shell_runs") ?? true
+    place.lang = text_of(v, "lang") ?? ""
+    place.version = text_of(v, "version") ?? ""
+    place.has_bash = flag(v, "bash") ?? false
+    saved.clipboard = flag(v, "clipboard") ?? false
+    saved.dock_bell = flag(v, "dock_bell") ?? true
+    if v.get_view("saved") is .Some(all) {
+        for key in ["crt.v3", "crt.v2", "crt", "preset", "font", "fontSize", "sound.v1", "profiles.v1", "optionAsMeta", "scrollback"] {
+            if text_of(all, key) is .Some(json) { saved.values.insert(key.clone(), json) }
+        }
+    }
+    (place, saved)
+}

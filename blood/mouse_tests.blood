@@ -1,0 +1,153 @@
+namespace drum
+
+priv fn flat_pane(text: str) -> Pane {
+    let p = Pane.new(Crt { enabled: false })
+    let _ = p.arrange(Size { w: 256.0, h: 140.0 }, 1.0, Cell { w: 10, h: 20 })
+    p.feed(std.bytes.of_str(text), 0.0)
+    p.outbox.clear()
+    p
+}
+
+/// The middle of a cell, or its left or right part.
+priv fn over(row: u64, col: f32) -> Point { Point { x: 28.0 + col * 10.0, y: 22.0 + row.to_f32() * 20.0 + 10.0 } }
+
+priv fn go(mut p: Pane, motion: Motion, at: Point, clicks: u64, mods: u32) -> Outcome needs { std.sys.Fs } {
+    p.pointer(Pointer { motion, at, clicks, mods, now: 1.0 }, "/tmp", "")
+}
+
+priv fn sent_by(mut p: Pane) -> str {
+    let s = p.outbox.to_str() ?? ""
+    p.outbox.clear()
+    s
+}
+
+test "dragging selects, clicking clears, and double and triple clicks take more" {
+    provide { std.sys.SystemFs } {
+        let p = flat_pane("hello big world")
+        let _ = go(mut p, .Down, over(0, 1.2), 1, 0)
+        let _ = go(mut p, .Drag, over(0, 4.2), 1, 0)
+        assert p.picked_text() == "ell"
+        let _ = go(mut p, .Drag, over(0, 0.1), 1, 0)
+        assert p.picked_text() == "h"
+        let _ = go(mut p, .Up, over(0, 0.1), 1, 0)
+        let _ = go(mut p, .Down, over(0, 7.0), 2, 0)
+        assert p.picked_text() == "big"
+        let _ = go(mut p, .Drag, over(0, 12.0), 2, 0)
+        assert p.picked_text() == "big world"
+        let _ = go(mut p, .Up, over(0, 12.0), 2, 0)
+        let _ = go(mut p, .Down, over(0, 7.0), 3, 0)
+        assert p.picked_text() == "hello big world"
+        let _ = go(mut p, .Up, over(0, 7.0), 3, 0)
+        let _ = go(mut p, .Down, over(0, 2.0), 1, 0)
+        assert p.term.selection().is_none()
+    }
+}
+
+test "shift click moves the near end of a selection" {
+    provide { std.sys.SystemFs } {
+        let p = flat_pane("hello big world")
+        let _ = go(mut p, .Down, over(0, 6.0), 1, 0)
+        let _ = go(mut p, .Drag, over(0, 9.0), 1, 0)
+        let _ = go(mut p, .Up, over(0, 9.0), 1, 0)
+        let _ = go(mut p, .Down, over(0, 15.0), 1, MOD_SHIFT)
+        assert p.picked_text() == "big world"
+        let _ = go(mut p, .Up, over(0, 15.0), 1, MOD_SHIFT)
+        let _ = go(mut p, .Down, over(0, 0.0), 1, MOD_SHIFT)
+        assert p.picked_text() == "hello big world"
+    }
+}
+
+test "programs that ask for the mouse get it, unless shift is held" {
+    provide { std.sys.SystemFs } {
+        let p = flat_pane("text\u{1B}[?1002h\u{1B}[?1006h")
+        let _ = go(mut p, .Down, over(1, 2.5), 1, 0)
+        assert sent_by(mut p) == "\u{1B}[<0;3;2M"
+        let _ = go(mut p, .Drag, over(1, 3.5), 1, 0)
+        let _ = go(mut p, .Drag, over(1, 3.6), 1, 0)
+        assert sent_by(mut p) == "\u{1B}[<32;4;2M"
+        let _ = go(mut p, .Up, over(1, 3.5), 1, 0)
+        assert sent_by(mut p) == "\u{1B}[<0;4;2m"
+        let _ = go(mut p, .Down, over(0, 0.0), 1, MOD_SHIFT)
+        let _ = go(mut p, .Drag, over(0, 2.0), 1, MOD_SHIFT)
+        assert sent_by(mut p) == "" && p.picked_text() == "te"
+        let _ = go(mut p, .Up, over(0, 2.0), 1, MOD_SHIFT)
+        p.wheel(2.0, false, over(0, 0.0), 0, 1.0)
+        assert sent_by(mut p) == "\u{1B}[<64;1;1M\u{1B}[<64;1;1M"
+        assert p.pointer(Pointer { motion: .Down, press: .Right, at: over(0, 0.0), now: 1.0 }, "", "") == .Nothing
+        let q = flat_pane("")
+        assert q.pointer(Pointer { motion: .Down, press: .Right, at: over(0, 0.0), now: 1.0 }, "", "") == .Menu
+    }
+}
+
+test "the wheel scrolls history, moves in full-screen programs, and keeps its fractions" {
+    let p = flat_pane("x\r\n".repeat(50))
+    p.wheel(12.0, true, over(0, 0.0), 0, 1.0)
+    assert p.term.viewport_offset() == 0
+    p.wheel(12.0, true, over(0, 0.0), 0, 1.0)
+    assert p.term.viewport_offset() == 1
+    p.wheel(-0.2, false, over(0, 0.0), 0, 1.0)
+    assert p.term.viewport_offset() == 0
+    let alt = flat_pane("\u{1B}[?1049h")
+    alt.wheel(-2.0, false, over(0, 0.0), 0, 1.0)
+    assert sent_by(mut alt) == "\u{1B}[B\u{1B}[B"
+    alt.feed("\u{1B}[?1007l", 1.0)
+    alt.wheel(-2.0, false, over(0, 0.0), 0, 1.0)
+    assert sent_by(mut alt) == ""
+}
+
+test "command shows a link and opens it on release, and only then" {
+    provide { std.sys.SystemFs } {
+        let p = flat_pane("go https://e.com now")
+        let _ = go(mut p, .Move, over(0, 5.0), 0, 0)
+        assert p.hover.is_none()
+        let _ = go(mut p, .Move, over(0, 5.0), 0, MOD_COMMAND)
+        assert (p.hover.clone() ?? Link { target: "", cells: [] }).target == "https://e.com"
+        let _ = go(mut p, .Down, over(0, 5.0), 1, MOD_COMMAND)
+        assert go(mut p, .Up, over(0, 5.0), 1, MOD_COMMAND) == .Open("https://e.com")
+        let _ = go(mut p, .Down, over(0, 5.0), 1, 0)
+        assert go(mut p, .Up, over(0, 5.0), 1, 0) == .Nothing
+        let _ = go(mut p, .Down, over(0, 5.0), 1, MOD_COMMAND)
+        assert go(mut p, .Up, over(0, 0.0), 1, MOD_COMMAND) == .Nothing
+    }
+}
+
+test "a selection held past the edge keeps scrolling" {
+    provide { std.sys.SystemFs } {
+        let p = flat_pane("x\r\n".repeat(50))
+        let _ = go(mut p, .Down, over(2, 1.0), 1, 0)
+        let _ = go(mut p, .Drag, Point { x: 30.0, y: 0.0 }, 1, 0)
+        p.mouse_tick(1.01)
+        assert p.term.viewport_offset() == 0
+        p.mouse_tick(1.06)
+        assert p.term.viewport_offset() == 3 || p.term.viewport_offset() == 1
+        let _ = go(mut p, .Up, Point { x: 30.0, y: 0.0 }, 1, 0)
+        let at = p.term.viewport_offset()
+        p.mouse_tick(9.0)
+        assert p.term.viewport_offset() == at
+    }
+}
+
+test "a prompt click waits for the double click that may follow" {
+    provide { std.sys.SystemFs } {
+        let p = flat_pane("\u{1B}]133;A;cl=line\u{07}$$ \u{1B}]133;B\u{07}hello")
+        let _ = go(mut p, .Down, over(0, 4.0), 1, 0)
+        let _ = go(mut p, .Up, over(0, 4.0), 1, 0)
+        p.mouse_tick(1.2)
+        assert sent_by(mut p) == ""
+        p.mouse_tick(1.6)
+        assert sent_by(mut p) == "\u{1B}[D\u{1B}[D\u{1B}[D"
+        let _ = go(mut p, .Down, over(0, 4.0), 1, 0)
+        let _ = go(mut p, .Up, over(0, 4.0), 1, 0)
+        let _ = go(mut p, .Down, over(0, 4.0), 2, 0)
+        p.mouse_tick(3.0)
+        assert sent_by(mut p) == "" && p.picked_text() == "hello"
+    }
+}
+
+test "curved glass still hits the character you see" {
+    let p = Pane.new(Crt { barrel_x: 0.1, barrel_y: 0.1, wobble: 0.0 })
+    let _ = p.arrange(Size { w: 856.0, h: 440.0 }, 1.0, Cell { w: 10, h: 20 })
+    let seen = Point { x: 60.0, y: 40.0 }
+    let flat = p.flat(seen, 0.0)
+    assert flat.x < seen.x && flat.y < seen.y && p.aim(flat).at.col < p.aim(seen).at.col
+}

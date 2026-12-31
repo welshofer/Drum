@@ -1,0 +1,13 @@
+{
+  "status": "complete",
+  "date": "2026-12-30T01:53:00Z",
+  "commit": "d4740fa05f64e43b279901a1799e642483b4b0a8",
+  "swift_app_as_on_main": "64a0536eec4cb9e58f9bedcdee029536e2ff872d",
+  "xcode": "Xcode 26.6 Build version 17F113",
+  "blood": "blood 0.0.23 (#d1b78d0b, store vintage #ce5d0f30)",
+  "machine": "GitHub macos-26 runner: Apple M1 (Virtual), Version 26.7.3 (Build 25G342)",
+  "display": "1x scale, 60 Hz, 1024 by 400 point windows",
+  "rounds": 5,
+  "launches": 20,
+  "samples_sha256": "a757b43a3844924d846416eaee3ec4e37807b6cab745e9e3b7debb9afae1a459"
+}

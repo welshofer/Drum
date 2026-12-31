@@ -1,0 +1,175 @@
+/// A tap on the shell's output, ahead of the emulator. It lifts out the three operating system
+/// commands Drum has its own rules for: clipboard writes (52), semantic prompts (133) and
+/// iTerm2 inline images (1337;File=). It also takes two short requests the emulator doesn't know:
+/// titles put aside (CSI 22 t and 23 t) and claims on Shift with the mouse (XTSHIFTESCAPE).
+/// Everything else passes through untouched.
+namespace drum
+
+pub const MAX_OSC_52: u64 = 87_424
+pub const MAX_OSC_IMAGE: u64 = 48_000_000
+
+@derive(Copy, Eq, Show)
+priv enum TapState { Ground, Escape, Csi, Number, Body, BodyEscape, Drop, DropEscape }
+
+@derive(Copy, Eq, Show)
+pub enum Tapped {
+    /// `data[start..end]` goes to the emulator.
+    Pass { start: u64, end: u64 }
+    /// `held` goes to the emulator: it turned out to be nothing of ours.
+    Held
+    /// `body` holds the payload after the first semicolon.
+    Osc(u64)
+    /// Put the title aside, or bring the last one back.
+    TitleAside(bool)
+    /// The program claims the mouse even with Shift held, or gives that up.
+    ShiftTaken(bool)
+    Done
+}
+
+pub struct Tap {
+    priv state: TapState = .Ground
+    priv code: u64 = 0
+    /// Bytes withheld until we know whose they are.
+    pub held: std.bytes.Bytes
+    pub body: std.bytes.Bytes
+}
+
+pub fn Tap.new() -> Tap { Tap { held: std.bytes.Bytes.new(), body: std.bytes.Bytes.new() } }
+
+priv fn Tap.limit(t: Tap) -> u64 { if t.code == 1337 { MAX_OSC_IMAGE } else { MAX_OSC_52 } }
+
+/// Release what is held as ordinary output.
+priv fn Tap.release(mut t: Tap) -> Tapped {
+    t.state = .Ground
+    .Held
+}
+
+/// Advance from `at` to the next thing worth acting on. Clear `held` after `.Held`.
+pub fn Tap.next(mut t: Tap, data: [u8], mut at: u64) -> Tapped {
+    while at < data.len() {
+        let b = data[at]
+        match t.state {
+            .Ground => {
+                let start = at
+                let end = match std.bytes.find_byte_opt(data[at..data.len()], 0x1b) { .Some(i) => at + i, .None => data.len() }
+                if end < data.len() {
+                    t.state = .Escape
+                    t.held.clear()
+                    t.held.push_byte(0x1b)
+                    at = end + 1
+                } else {
+                    at = end
+                }
+                if end > start { return .Pass { start, end } }
+            },
+            .Escape => {
+                if b == 0x1b { return t.release_before_escape() }
+                t.held.push_byte(b)
+                at += 1
+                // Only what can still become one of the two is held back: colours are everywhere.
+                if b == '[' && (at == data.len() || data[at] == '2' || data[at] == '>') {
+                    t.state = .Csi
+                    continue
+                }
+                if b != ']' { return t.release() }
+                t.state = .Number
+                t.code = 0
+            },
+            .Csi => {
+                if b == 0x1b { return t.release_before_escape() }
+                t.held.push_byte(b)
+                at += 1
+                if (b >= '0' && b <= '9') || b == ';' || b == '>' {
+                    if t.held.len() > 9 { return t.release() }
+                    continue
+                }
+                let what: str = t.held.to_str() ?? ""
+                let known: Tapped = match what {
+                    "\u{1B}[22t" | "\u{1B}[22;0t" | "\u{1B}[22;2t" | "\u{1B}[22;0;0t" | "\u{1B}[22;2;0t" => .TitleAside(true),
+                    "\u{1B}[23t" | "\u{1B}[23;0t" | "\u{1B}[23;2t" | "\u{1B}[23;0;0t" | "\u{1B}[23;2;0t" => .TitleAside(false),
+                    "\u{1B}[>1s" => .ShiftTaken(true),
+                    "\u{1B}[>s" | "\u{1B}[>0s" => .ShiftTaken(false),
+                    _ => return t.release(),
+                }
+                t.state = .Ground
+                t.held.clear()
+                return known
+            },
+            .Number => {
+                if b == 0x1b { return t.release_before_escape() }
+                t.held.push_byte(b)
+                at += 1
+                if b >= '0' && b <= '9' && t.code < 1000 {
+                    t.code = t.code * 10 + (b - '0').to_u64()
+                } else if b == ';' && (t.code == 52 || t.code == 133 || t.code == 1337) {
+                    t.state = .Body
+                    t.body.clear()
+                } else {
+                    return t.release()
+                }
+            },
+            .Body => {
+                if t.code == 1337 && t.body.len() == 5 && !std.bytes.eq(t.body.view_of(), "File=") { return t.release() }
+                if b == 0x1b {
+                    at += 1
+                    t.state = .BodyEscape
+                } else if b == 0x07 {
+                    at += 1
+                    return t.finish()
+                } else if b == 0x18 || b == 0x1a {
+                    at += 1
+                    t.state = .Ground
+                } else if t.body.len() >= t.limit() {
+                    t.state = .Drop
+                } else {
+                    let room = t.limit() - t.body.len()
+                    let want = if t.code == 1337 && t.body.len() < 5 { 5 - t.body.len() } else { room }
+                    let end = std.num.min(at + want, data.len())
+                    let stop = at
+                    while stop < end && data[stop] >= 0x20 { stop += 1 }
+                    if stop == at { at += 1 } else {
+                        t.body.push_bytes(data[at..stop])
+                        if t.code != 1337 || t.held.len() < 16 { t.held.push_bytes(data[at..stop]) }
+                        at = stop
+                    }
+                }
+            },
+            .BodyEscape => {
+                if b == '\\' {
+                    at += 1
+                    return t.finish()
+                }
+                // Not a terminator: the string was abandoned and this escape begins something new.
+                t.state = .Escape
+                t.held.clear()
+                t.held.push_byte(0x1b)
+            },
+            .Drop => {
+                at += 1
+                if b == 0x07 || b == 0x18 || b == 0x1a { t.state = .Ground }
+                if b == 0x1b { t.state = .DropEscape }
+            },
+            .DropEscape => {
+                if b == '\\' {
+                    at += 1
+                    t.state = .Ground
+                } else {
+                    t.state = .Escape
+                    t.held.clear()
+                    t.held.push_byte(0x1b)
+                }
+            },
+        }
+    }
+    .Done
+}
+
+priv fn Tap.release_before_escape(mut t: Tap) -> Tapped { t.release() }
+
+/// A prompt mark also belongs to the emulator, which colours cells with it; the other two
+/// stop here.
+priv fn Tap.finish(mut t: Tap) -> Tapped {
+    t.state = .Ground
+    t.held.push_byte(0x07)
+    .Osc(t.code)
+}

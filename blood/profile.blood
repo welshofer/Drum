@@ -1,0 +1,226 @@
+/// Named appearances, and the versioned JSON file they travel in. A file never carries
+/// a command, a shell path or sound settings, and nothing in it is guessed at: one bad
+/// value refuses the whole import.
+namespace drum
+
+pub const MAX_PROFILES: u64 = 64
+pub const MAX_NAME: u64 = 64
+pub const MAX_PROFILE_BYTES: u64 = 65_536
+
+@derive(Eq, Show)
+pub struct Profile {
+    pub id: str
+    pub name: str
+    pub look: Appearance
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProfileError { InvalidName, TooLarge, TooMany, InvalidAppearance, UnsupportedVersion }
+
+pub fn ProfileError.message(e: ProfileError) -> str {
+    match e {
+        .InvalidName => "Use a profile name of 1–64 characters, without control characters.",
+        .TooLarge => "This profile exceeds the 64 KB limit.",
+        .TooMany => "You can save up to 64 profiles. Remove one before adding another.",
+        .InvalidAppearance => "This file does not contain a valid, complete Drum appearance.",
+        .UnsupportedVersion => "This profile format or version is not supported.",
+    }
+}
+
+priv fn plain(p: Phosphor) -> Crt { Crt { phosphor: p } }
+
+/// Original Drum appearances; no upstream profile data is bundled.
+pub fn factory_profiles() -> Vec<Profile> {
+    [
+        Profile { id: "factory.amber", name: "Vintage Amber", look: Appearance {} },
+        Profile {
+            id: "factory.green", name: "Green Screen"
+            look: Appearance { crt: plain(P1_GREEN), preset: .Green, face: .IbmVGA, size: 16.0 }
+        },
+        Profile {
+            id: "factory.white", name: "Cool White"
+            look: Appearance { crt: plain(P4_WHITE), preset: .White, face: .System, size: 14.0 }
+        },
+        Profile { id: "factory.daily", name: "Daily Driver", look: daily_driver() },
+    ]
+}
+
+priv fn daily_driver() -> Appearance {
+    let crt = Crt {
+        phosphor: Phosphor { bloom_strength: 0.2, ..P4_WHITE }
+        colour_mode: .PreserveColours
+        brightness: 1.1, barrel_x: 0.008, barrel_y: 0.008
+        scanlines: 0.07, grille: 0.02, animated: false, bezel: 18.0
+    }
+    Appearance { crt, preset: .White, face: .System, size: 14.0 }
+}
+
+priv fn is_control(c: u32) -> bool {
+    // Cc and Cf, the two classes Foundation's `controlCharacters` holds, as far as names need them.
+    c < 0x20 || (c >= 0x7f && c <= 0x9f) || c == 0xad || c == 0x61c || (c >= 0x200b && c <= 0x200f)
+        || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c == 0xfeff
+}
+
+pub fn valid_name(name: str) -> str fails { ProfileError } {
+    let count: u64 = 0
+    for c in name.chars() { if is_control(c) { fail ProfileError.InvalidName } }
+    let trimmed = name.trim()
+    for _ in trimmed.chars() { count += 1 }
+    if count == 0 || count > MAX_NAME { fail ProfileError.InvalidName }
+    trimmed
+}
+
+priv fn need(v: std.json.Value, key: str, range: Range) -> f32 fails { ProfileError } {
+    let .Some(x) = number(v, key) else { fail ProfileError.InvalidAppearance }
+    if !range.has(x) { fail ProfileError.InvalidAppearance }
+    x
+}
+
+priv fn need_flag(v: std.json.Value, key: str) -> bool fails { ProfileError } {
+    let .Some(b) = flag(v, key) else { fail ProfileError.InvalidAppearance }
+    b
+}
+
+priv fn strict_crt(v: std.json.Value) -> Crt fails { ProfileError } {
+    let .Some(p) = v.get_view("phosphor") else { fail ProfileError.InvalidAppearance }
+    let mode: ColourMode = .Monochrome
+    if v.get_view("colourMode").is_some() {
+        let .Some(id) = text_of(v, "colourMode") else { fail ProfileError.InvalidAppearance }
+        let .Some(known) = ColourMode.parse(id) else { fail ProfileError.InvalidAppearance }
+        mode = known
+    }
+    Crt {
+        enabled: need_flag(v, "enabled")?
+        animated: need_flag(v, "animated")?
+        colour_mode: mode
+        phosphor: Phosphor {
+            red: need(p, "red", UNIT)?
+            green: need(p, "green", UNIT)?
+            blue: need(p, "blue", UNIT)?
+            bloom_radius: need(p, "bloomRadius", BLOOM_RADIUS)?
+            bloom_strength: need(p, "bloomStrength", BLOOM_STRENGTH)?
+        }
+        barrel_x: need(v, "barrelX", BARREL)?
+        barrel_y: need(v, "barrelY", BARREL)?
+        wobble: need(v, "wobble", WOBBLE)?
+        scanlines: need(v, "scanlines", SCANLINES)?
+        grille: need(v, "grille", GRILLE)?
+        vignette: need(v, "vignette", VIGNETTE)?
+        brightness: need(v, "brightness", BRIGHTNESS)?
+        bezel: need(v, "bezelCornerRadius", BEZEL)?
+    }
+}
+
+priv fn strict_look(v: std.json.Value) -> Appearance fails { ProfileError } {
+    let .Some(raw) = v.get_view("crt") else { fail ProfileError.InvalidAppearance }
+    let crt = strict_crt(raw)?
+    let .Some(preset_id) = text_of(v, "preset") else { fail ProfileError.InvalidAppearance }
+    let .Some(preset) = Preset.parse(preset_id) else { fail ProfileError.InvalidAppearance }
+    let .Some(face_id) = text_of(v, "font") else { fail ProfileError.InvalidAppearance }
+    if preset.phosphor() is .Some(tint) && !tint.same_tint(crt.phosphor) { fail ProfileError.InvalidAppearance }
+    // A face this version doesn't have is the one thing that may be missing.
+    Appearance { crt, preset, face: Face.parse(face_id) ?? .System, size: need(v, "fontSize", FONT_SIZE)? }
+}
+
+pub fn Profile.import(bytes: [u8], move id: str) -> Profile fails { ProfileError } {
+    if bytes.len() > MAX_PROFILE_BYTES { fail ProfileError.TooLarge }
+    let .Some(v) = object(bytes) else { fail ProfileError.InvalidAppearance }
+    let .Some(format) = text_of(v, "format") else { fail ProfileError.InvalidAppearance }
+    let .Some(version) = number(v, "version") else { fail ProfileError.InvalidAppearance }
+    if format != "drum.appearance" || version != 1.0 { fail ProfileError.UnsupportedVersion }
+    let .Some(name) = text_of(v, "name") else { fail ProfileError.InvalidAppearance }
+    let .Some(look) = v.get_view("appearance") else { fail ProfileError.InvalidAppearance }
+    let strict = strict_look(look)?
+    Profile { id, name: valid_name(name)?, look: strict }
+}
+
+/// The shared file: sorted keys, two-space indent, and no local ID or display scale.
+pub fn Profile.export(p: Profile) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("appearance")
+    p.look.write(mut w)
+    w.field_str("format", "drum.appearance")
+    w.field_str("name", p.name)
+    w.field_u64("version", 1)
+    w.end_object()
+    let compact = w.finish()
+    std.json.format_pretty(compact) catch { std.json.Bad { .. } => compact }
+}
+
+pub fn save_profiles(all: [Profile]) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for p in all {
+        w.begin_object()
+        w.key("appearance")
+        p.look.write(mut w)
+        w.field_str("id", p.id)
+        w.field_str("name", p.name)
+        w.end_object()
+    }
+    w.end_array()
+    w.finish()
+}
+
+/// Saved profiles were written by us, but the store is just a file: anything unreadable,
+/// unnamed or repeated is left out rather than taking the rest with it.
+pub fn load_profiles(bytes: [u8]) -> Vec<Profile> {
+    let out: Vec<Profile> = []
+    let v = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => return out }
+    if !v.is_array() { return out }
+    for i in 0..v.len() {
+        if out.len() == MAX_PROFILES { break }
+        let .Some(item) = v.at_view(i) else { break }
+        let p = saved_profile(item) catch { ProfileError.InvalidName | ProfileError.TooLarge | ProfileError.TooMany
+            | ProfileError.InvalidAppearance | ProfileError.UnsupportedVersion => continue }
+        if out.find_index({ q => q.id == p.id }).is_none() { out.push(move p) }
+    }
+    out
+}
+
+/// Whether all of a saved list was read.
+pub fn all_readable(bytes: [u8], read: u64) -> bool {
+    let v = std.json.Value.parse_bytes(bytes) catch { std.json.Bad { .. } => return false }
+    v.is_array() && v.len() == read
+}
+
+/// "Tube", "Tube 2" and so on: the list shows nothing but the name. Letter case doesn't tell two
+/// names apart.
+pub fn distinct_name(name: str, taken: [str]) -> str {
+    let out = name.clone()
+    let number: u64 = 1
+    while taken.any({ t => t.lower() == out.lower() }) {
+        number += 1
+        let room = MAX_NAME - "$number".len() - 1
+        let short = std.bytes.Bytes.new()
+        let n: u64 = 0
+        for c in name.chars() {
+            if n < room { let _ = short.push_scalar(c) }
+            n += 1
+        }
+        out = "${short.into_str_lossy().trim()} $number"
+    }
+    out
+}
+
+/// Suggested for an exported file: the name without what a file name cannot hold, a dot that would
+/// hide it, or more than fits next to ".json".
+pub fn file_name(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in name.chars() {
+        if out.len() == 0 && c == 0x2e { continue }
+        if out.len() + 4 > 250 { break }
+        let _ = out.push_scalar(if c == 0x2f || c == 0x3a { 0x2d } else { c })
+    }
+    if out.len() == 0 { "Drum Appearance" } else { out.into_str_lossy() }
+}
+
+priv fn saved_profile(item: std.json.Value) -> Profile fails { ProfileError } {
+    let .Some(id) = text_of(item, "id") else { fail ProfileError.InvalidAppearance }
+    let .Some(name) = text_of(item, "name") else { fail ProfileError.InvalidAppearance }
+    let .Some(look) = item.get_view("appearance") else { fail ProfileError.InvalidAppearance }
+    if id.is_empty() || id.starts_with("factory.") { fail ProfileError.InvalidAppearance }
+    let strict = strict_look(look)?
+    Profile { id, name: valid_name(name)?, look: strict }
+}

@@ -1,0 +1,147 @@
+/// The glass: the barrel mapping shared with the shader, the power-on curve, and the block
+/// of numbers the shaders read each frame.
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: f32, pub y: f32 }
+
+@derive(Copy, Eq, Show)
+pub struct Size { pub w: f32, pub h: f32 }
+
+/// The dark glass between the characters and the bezel, in points.
+pub const INSET_TOP: f32 = 22.0
+pub const INSET_LEFT: f32 = 28.0
+pub const INSET_BOTTOM: f32 = 18.0
+pub const INSET_RIGHT: f32 = 28.0
+
+/// The wobble's sine runs at 1.7 rad/s; time wraps on a whole number of its periods before
+/// it is narrowed to 32 bits, or the wobble would freeze on a clock that has run for days.
+pub const TIME_PERIOD: f64 = 369.59913571644626
+
+pub fn wrap_time(now: f64) -> f32 { std.f64.rem_euclid(now, TIME_PERIOD).to_f32() }
+
+/// Same integer noise as CRT.metal, bit for bit: pointer and picture must agree on a column.
+@overflow(wrap)
+pub fn sync_noise(row: f32, time: f32) -> f32 {
+    let r = std.f32.floor(std.f32.clamp(row, 0.0, 65_535.0)).to_u32()
+    let k = std.f32.floor(std.f32.max(time, 0.0) * 60.0).to_u32()
+    let n: u32 = r ^ (k * 747796405) ^ 2891336453
+    n = (n ^ (n >> 16)) * 2246822519
+    n = (n ^ (n >> 13)) * 3266489917
+    n = n ^ (n >> 16)
+    (n >> 8).to_f32() / 16_777_216.0
+}
+
+/// Where on the flat picture the curved glass shows at `p`. `stage` is the whole tube.
+pub fn Crt.source(c: Crt, p: Point, stage: Size, time: f32) -> Point {
+    if !c.enabled || stage.w <= 0.0 || stage.h <= 0.0 { return p }
+    let v = p.y / stage.h
+    let x = p.x / stage.w * 2.0 - 1.0
+    let y = v * 2.0 - 1.0
+    let r2 = x * x + y * y
+    x *= 1.0 + c.barrel_x * r2
+    y *= 1.0 + c.barrel_y * r2
+    if c.wobbling() {
+        x += c.wobble * (0.6 * std.f32.sin(time * 1.7 + v * 9.0) + 0.4 * (sync_noise(p.y, time) - 0.5))
+    }
+    Point { x: (x + 1.0) * 0.5 * stage.w, y: (y + 1.0) * 0.5 * stage.h }
+}
+
+// Power. Progress runs 0 (off) to 1 (on).
+
+pub const POWER_ON: f64 = 0.7
+pub const POWER_OFF: f64 = 0.3
+pub const POWER_REDUCED: f64 = 0.15
+
+@derive(Copy, Eq, Show)
+pub enum Power { Off, Rising(f64), On, Falling(f64) }
+
+pub struct Tube {
+    pub power: Power = .Off
+    pub reduce_motion: bool = false
+}
+
+pub fn Tube.duration(t: Tube, rising: bool) -> f64 {
+    if t.reduce_motion { POWER_REDUCED } else if rising { POWER_ON } else { POWER_OFF }
+}
+
+pub fn Tube.is_on(t: Tube) -> bool { t.power is .On || t.power is .Rising(_) }
+
+pub fn Tube.switch(mut t: Tube, on: bool, now: f64) {
+    if on == t.is_on() { return }
+    t.power = if on { .Rising(now) } else { .Falling(now) }
+}
+
+/// Settle a finished animation. True while one is still running.
+pub fn Tube.step(mut t: Tube, now: f64) -> bool {
+    match t.power {
+        .Rising(start) => if now - start >= t.duration(true) { t.power = .On; false } else { true },
+        .Falling(start) => if now - start >= t.duration(false) { t.power = .Off; false } else { true },
+        .On | .Off => false,
+    }
+}
+
+/// Eased progress: out on the way up, in on the way down, the curves SwiftUI's easeOut and
+/// easeIn use.
+pub fn Tube.progress(t: Tube, now: f64) -> f32 {
+    match t.power {
+        .Off => 0.0,
+        .On => 1.0,
+        .Rising(s) => bezier(((now - s) / t.duration(true)).to_f32(), 0.0, 0.58),
+        .Falling(s) => 1.0 - bezier(((now - s) / t.duration(false)).to_f32(), 0.42, 1.0),
+    }
+}
+
+/// CSS-style timing curve with control points (x1, 0) and (x2, 1).
+priv fn bezier(x_in: f32, x1: f32, x2: f32) -> f32 {
+    let x = std.f32.clamp(x_in, 0.0, 1.0)
+    let lo: f32 = 0.0
+    let hi: f32 = 1.0
+    for _ in 0..24 {
+        let u = (lo + hi) * 0.5
+        let v = 1.0 - u
+        if 3.0 * v * v * u * x1 + 3.0 * v * u * u * x2 + u * u * u < x { lo = u } else { hi = u }
+    }
+    let u = (lo + hi) * 0.5
+    3.0 * (1.0 - u) * u * u + u * u * u
+}
+
+/// The picture opens from the centre in the second half of the curve.
+pub fn picture_scale(progress: f32) -> f32 {
+    let t = std.f32.clamp((progress - 0.45) / 0.55, 0.0, 1.0)
+    0.02 + 0.98 * t * t
+}
+
+pub fn picture_opacity(progress: f32) -> f32 { std.f32.clamp((progress - 0.5) / 0.4, 0.0, 1.0) }
+
+/// Everything the shaders read, in the order `struct Tube` declares it in CRT.metal.
+pub const UNIFORMS: u64 = 28
+
+pub struct FrameLook {
+    pub crt: Crt
+    pub stage: Size
+    pub scale: f32
+    pub time: f32
+    pub progress: f32
+    pub reduce_motion: bool
+    pub fast_bloom: bool
+}
+
+pub fn FrameLook.uniforms(f: FrameLook) -> [f32; 28] {
+    let c = f.crt
+    let p = c.phosphor
+    let on: f32 = if c.enabled { 1.0 } else { 0.0 }
+    [
+        f.stage.w, f.stage.h, f.scale, f.time,
+        p.red, p.green, p.blue, on,
+        p.bloom_radius, p.bloom_strength, if c.colour_mode == .PreserveColours { 1.0 } else { 0.0 },
+        if f.fast_bloom { 1.0 } else { 0.0 },
+        c.scanlines, c.grille, c.vignette, c.brightness,
+        c.barrel_x, c.barrel_y, if c.wobbling() { c.wobble } else { 0.0 }, c.bezel,
+        if f.reduce_motion { 1.0 } else { picture_scale(f.progress) },
+        if f.reduce_motion { f.progress } else { picture_opacity(f.progress) },
+        f.progress,
+        if !f.reduce_motion && f.progress < 1.0 { 1.0 } else { 0.0 },
+        INSET_LEFT, INSET_TOP, INSET_RIGHT, INSET_BOTTOM,
+    ]
+}

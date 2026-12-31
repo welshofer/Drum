@@ -1,0 +1,77 @@
+// Just enough of Metal's standard library, in C++, to run CRT.metal on an ordinary processor.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+typedef unsigned int uint;
+typedef float float2 __attribute__((ext_vector_type(2)));
+typedef float float3 __attribute__((ext_vector_type(3)));
+typedef float float4 __attribute__((ext_vector_type(4)));
+
+namespace metal {}
+namespace shim {
+inline float2 f2(float x, float y) { float2 v; v.x = x; v.y = y; return v; }
+inline float3 f3(float x, float y, float z) { float3 v; v.x = x; v.y = y; v.z = z; return v; }
+inline float4 f4(float x, float y, float z, float w) { float4 v; v.x = x; v.y = y; v.z = z; v.w = w; return v; }
+inline float4 f4(float3 a, float w) { return f4(a.x, a.y, a.z, w); }
+
+enum class filter { nearest, linear };
+enum class address { clamp_to_edge, clamp_to_zero };
+enum class coord { normalized, pixel };
+
+struct sampler {
+    filter how = filter::nearest;
+    address edge = address::clamp_to_edge;
+    coord unit = coord::normalized;
+    constexpr void set(filter f) { how = f; }
+    constexpr void set(address a) { edge = a; }
+    constexpr void set(coord c) { unit = c; }
+    template <class... T> constexpr sampler(T... t) { (set(t), ...); }
+};
+
+struct image {
+    int w = 0, h = 0;
+    std::vector<float4> px;
+    image() {}
+    image(int w, int h) : w(w), h(h), px(size_t(w) * h, f4(0, 0, 0, 0)) {}
+};
+
+template <class T> struct texture2d {
+    const image *im;
+    uint get_width() const { return uint(im->w); }
+    uint get_height() const { return uint(im->h); }
+    float4 at(int x, int y, address a) const {
+        if (a == address::clamp_to_zero && (x < 0 || y < 0 || x >= im->w || y >= im->h)) return f4(0, 0, 0, 0);
+        x = std::clamp(x, 0, im->w - 1);
+        y = std::clamp(y, 0, im->h - 1);
+        return im->px[size_t(y) * im->w + x];
+    }
+    float4 sample(sampler s, float2 p) const {
+        if (s.unit == coord::normalized) p = f2(p.x * im->w, p.y * im->h);
+        if (s.how == filter::nearest) return at(int(std::floor(p.x)), int(std::floor(p.y)), s.edge);
+        float x = std::floor(p.x - 0.5f), y = std::floor(p.y - 0.5f), u = p.x - 0.5f - x, v = p.y - 0.5f - y;
+        int i = int(x), j = int(y);
+        return (at(i, j, s.edge) * (1 - u) + at(i + 1, j, s.edge) * u) * (1 - v)
+             + (at(i, j + 1, s.edge) * (1 - u) + at(i + 1, j + 1, s.edge) * u) * v;
+    }
+};
+
+inline float dot(float2 a, float2 b) { return a.x * b.x + a.y * b.y; }
+inline float dot(float3 a, float3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline float2 abs(float2 a) { return f2(std::fabs(a.x), std::fabs(a.y)); }
+inline float2 min(float2 a, float2 b) { return f2(std::fmin(a.x, b.x), std::fmin(a.y, b.y)); }
+inline float3 min(float3 a, float3 b) { return f3(std::fmin(a.x, b.x), std::fmin(a.y, b.y), std::fmin(a.z, b.z)); }
+inline float min(float a, float b) { return std::fmin(a, b); }
+inline float max(float a, float b) { return std::fmax(a, b); }
+inline float clamp(float x, float a, float b) { return std::fmin(std::fmax(x, a), b); }
+inline float mix(float a, float b, float t) { return a + (b - a) * t; }
+inline float step(float edge, float x) { return x < edge ? 0.0f : 1.0f; }
+inline float fract(float x) { return x - std::floor(x); }
+inline float smoothstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+inline float sin(float x) { return std::sin(x); }
+inline float cos(float x) { return std::cos(x); }
+inline float pow(float x, float y) { return std::pow(x, y); }
+inline float floor(float x) { return std::floor(x); }
+}

@@ -1,0 +1,86 @@
+/// What VoiceOver reads: the whole session as one text, counted in UTF-16 units because that
+/// is how AppKit counts. The picture is decoration.
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub struct TextRange { pub at: u64, pub length: u64 }
+
+pub struct Access {
+    pub text: str = ""
+    /// Total length in UTF-16 units.
+    pub length: u64 = 0
+    pub lines: Vec<TextRange> = []
+    pub selected: TextRange = TextRange { at: 0, length: 0 }
+    pub visible: TextRange = TextRange { at: 0, length: 0 }
+    pub caret_line: u64 = 0
+    pub revision: u64 = 0
+}
+
+/// Adds cells `0..to` of a row as text, blanks included, wide characters once. The answer is how
+/// many UTF-16 units that was.
+priv fn push_row(s: vt.Screen, row: u64, to: u64, mut out: std.bytes.Bytes) -> u64 {
+    let units: u64 = 0
+    let r = row_at(s, row)
+    for col in 0..to {
+        let c = r.cell(s, col)
+        if c.width_bits() == vt.WIDE_TAIL || c.width_bits() == vt.WIDE_HEAD { continue }
+        let start = out.len()
+        push_cell(s, row, c, mut out)
+        for i in start..out.len() {
+            // One for each character's first byte, and two when it takes four bytes.
+            let b = out.byte(i)
+            if b < 0x80 || b >= 0xc0 { units += if b >= 0xf0 { 2 } else { 1 } }
+        }
+    }
+    units
+}
+
+pub fn Access.of(t: vt.Terminal, revision: u64) -> Access {
+    let s = screen(t)
+    let a = Access { revision }
+    let out = std.bytes.Bytes.new()
+    let caret_row = s.live_abs_row(s.cursor.row)
+    let caret_col = std.num.min(s.cursor.col, s.cols)
+    for row in 0..s.pages.total_rows {
+        if row > 0 && !wrapped(s, row - 1) {
+            out.push_byte('\n')
+            a.length += 1
+        }
+        let end = row_end(s, row)
+        // The cursor can sit beyond the text; the blanks before it are part of the line.
+        if row == caret_row { end = std.num.max(end, caret_col) }
+        let at = a.length
+        a.length += push_row(s, row, end, mut out)
+        a.lines.push(TextRange { at, length: a.length - at })
+    }
+    a.text = out.into_str_lossy()
+    a.caret_line = caret_row
+    if t.selection() is .Some(sel) && selected_on(t.selection(), sel.ordered().0.abs_row, s.cols).is_some() {
+        let (first, last) = sel.ordered()
+        let from = a.offset(s, first.abs_row, first.col)
+        let to = a.offset(s, last.abs_row, last.col + 1)
+        a.selected = TextRange { at: from, length: to - std.num.min(from, to) }
+    } else {
+        a.selected = TextRange { at: a.offset(s, caret_row, caret_col), length: 0 }
+    }
+    let first = s.viewport_abs_row(0)
+    let last = std.num.min(first + s.rows - 1, a.lines.len() - 1)
+    a.visible = TextRange { at: a.lines[first].at, length: a.lines[last].at + a.lines[last].length - a.lines[first].at }
+    a
+}
+
+priv fn Access.offset(a: Access, s: vt.Screen, row: u64, col: u64) -> u64 {
+    if row >= a.lines.len() { return a.length }
+    let before = std.bytes.Bytes.new()
+    a.lines[row].at + std.num.min(push_row(s, row, std.num.min(col, s.cols), mut before), a.lines[row].length)
+}
+
+pub fn Access.line_at(a: Access, index: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = a.lines.len()
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if a.lines[mid].at <= index { lo = mid } else { hi = mid }
+    }
+    lo
+}

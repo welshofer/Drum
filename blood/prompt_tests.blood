@@ -1,0 +1,39 @@
+namespace drum
+
+/// A shell that marks its prompt, with some input typed.
+priv fn prompted(options: str, input: str) -> (vt.Terminal, Prompt) {
+    let t = vt.Terminal.new(6, 20)
+    let p = Prompt {}
+    for (mark, text) in [("A;$options", "$$ "), ("B", input.clone())] {
+        t.feed_str("\u{1B}]133;$mark\u{07}$text")
+        p.mark(std.bytes.of_str(mark))
+    }
+    (t, p)
+}
+
+priv fn click(shell: (vt.Terminal, Prompt), row: u64, col: u64) -> str {
+    match shell.1.click(shell.0, Spot { row, col }) { .Some(b) => b.into_str_lossy(), .None => "-" }
+}
+
+test "a click walks the cursor to that character" {
+    let sh = prompted("cl=line", "hello")
+    assert click(sh, 0, 4) == "\u{1B}[D\u{1B}[D\u{1B}[D" && click(sh, 0, 7) == "-" && click(sh, 3, 0) == "-"
+    let wide = prompted("cl=line", "漢字ab")
+    assert click(wide, 0, 6) == "\u{1B}[D\u{1B}[D"
+    let special = prompted("cl=line;special_key=1", "ab")
+    assert click(special, 0, 3) == "\u{1B}[1;1u"
+    let wrap = prompted("cl=line", "abcdefghijklmnopqrstuvwx")
+    assert click(wrap, 0, 19).len() == 7 * 3
+}
+
+test "clicks are ignored once the command is sent or without a mode" {
+    let sh = prompted("cl=line", "hello")
+    sh.1.mark("C")
+    assert click(sh, 0, 4) == "-"
+    assert click(prompted("", "hello"), 0, 4) == "-" && click(prompted("cl=line", ""), 0, 4) == "-"
+}
+
+test "shells can ask for the click itself" {
+    assert click(prompted("click_events=1", "hello"), 0, 4) == "\u{1B}[<0;5;1M"
+    assert click(prompted("click_events=2", "hello"), 0, 4) == "\u{1B}[<0;5;0M"
+}

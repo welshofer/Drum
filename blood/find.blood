@@ -1,0 +1,129 @@
+/// Find in the scrollback: plain text or a regular expression, across soft wraps.
+namespace drum
+
+pub const MAX_MATCHES: u64 = 10_000
+
+@derive(Copy, Eq, Show)
+pub struct FindOptions {
+    pub case_sensitive: bool = false
+    pub pattern: bool = false
+    pub whole_word: bool = false
+}
+
+pub struct Find {
+    pub open: bool = false
+    pub query: str = ""
+    pub options: FindOptions = FindOptions {}
+    pub matches: Vec<Vec<Span>> = []
+    pub current: Option<u64> = .None
+    pub invalid: bool = false
+    /// The screen contents these matches describe.
+    pub generation: u64 = 0
+}
+
+/// Every character of the query taken literally.
+priv fn quoted(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x80 && !std.text.is_ascii_alnum(b) && b != ' ' && b != '_' { out.push_byte('\\') }
+        out.push_byte(b)
+    }
+    out.into_str_lossy()
+}
+
+priv enum Engine { Fast(regex.Matcher), Full(regex.PcreMatcher), Broken }
+
+/// The linear-time engine takes nearly everything; look-around and back-references fall to the
+/// budgeted one.
+priv fn engine(query: str, o: FindOptions) -> Engine {
+    let body = if o.pattern { query.clone() } else { quoted(query) }
+    let fast = if o.case_sensitive { body.clone() } else { "(?i)$body" }
+    try { return .Fast(regex.Matcher.compile(fast, regex.CompileOptions { word: o.whole_word, budget: .Runtime })?) } catch { regex.Refused { .. } => {} }
+    let full = if o.whole_word { "(?<!\\w)(?:$body)(?!\\w)" } else { body }
+    try { .Full(regex.compile_pcre_with(full, regex.PcreOptions { case_insensitive: !o.case_sensitive })?) } catch { regex.Refused { .. } => .Broken }
+}
+
+pub fn Find.search(mut f: Find, s: vt.Screen, generation: u64) {
+    f.matches.clear()
+    f.invalid = false
+    f.generation = generation
+    f.current = .None
+    if f.query.is_empty() { return }
+    let e = engine(f.query, f.options)
+    if e is .Broken {
+        f.invalid = true
+        return
+    }
+    let row: u64 = 0
+    while row < s.pages.total_rows && f.matches.len() < MAX_MATCHES {
+        let to = row
+        while to + 1 < s.pages.total_rows && wrapped(s, to) { to += 1 }
+        let line = joined_line(s, row, to)
+        f.search_line(s, e, line)
+        row = to + 1
+    }
+}
+
+priv fn Find.search_line(mut f: Find, s: vt.Screen, e: Engine, line: Line) {
+    let bytes = line.text.view_of()
+    let from: u64 = 0
+    while from <= bytes.len() && f.matches.len() < MAX_MATCHES {
+        let hit: Option<regex.Span> = match e {
+            .Fast(m) => m.find_bytes_at(bytes, from),
+            .Full(m) => m.find_at(bytes, from),
+            .Broken => .None,
+        }
+        let .Some(span) = hit else { return }
+        // One cell can hold several joined characters, and part of a cell is no match.
+        let whole = span.hi > span.lo && line.starts_cell(span.lo) && line.starts_cell(span.hi)
+        if whole { f.matches.push(line.cells(s, span.lo, span.hi)) }
+        from = std.num.max(span.hi, from + 1)
+    }
+}
+
+/// First and last cell of a match.
+pub fn Find.ends(f: Find, i: u64) -> (Spot, Spot) {
+    let spans = f.matches[i]
+    let last = spans[spans.len() - 1]
+    (Spot { row: spans[0].row, col: spans[0].from }, Spot { row: last.row, col: last.to - 1 })
+}
+
+@derive(Copy, Eq, Show)
+pub enum Way { Here, Older, Newer }
+
+/// Goes on from what is selected, or from the end: what people look for in a terminal is usually
+/// the latest output. Wraps round.
+pub fn Find.go(mut f: Find, way: Way, from: Option<(Spot, Spot)>) {
+    f.current = .None
+    let n = f.matches.len()
+    if n == 0 { return }
+    let found: Option<u64> = .None
+    for i in 0..n {
+        let (first, last) = f.ends(i)
+        match way {
+            .Here => if from.is_none() || (from is .Some((a, _)) && !a.before(first)) { found = .Some(i) },
+            .Older => if from.is_none() || (from is .Some((a, _)) && last.before(a)) { found = .Some(i) },
+            .Newer => if found.is_none() && from is .Some((_, b)) && b.before(first) { found = .Some(i) },
+        }
+    }
+    f.current = .Some(found ?? (if way is .Newer { 0 } else { n - 1 }))
+}
+
+/// After a new search: the current match is the one that is selected, if any is.
+pub fn Find.recall(mut f: Find, selected: Option<(Spot, Spot)>) {
+    f.current = .None
+    for i in 0..f.matches.len() { if selected == .Some(f.ends(i)) { f.current = .Some(i) } }
+}
+
+pub fn Find.status(f: Find) -> str {
+    if f.query.is_empty() { return "" }
+    if f.invalid { return "Not a valid pattern" }
+    if f.matches.is_empty() { return "No matches" }
+    let more = if f.matches.len() == MAX_MATCHES { "+" } else { "" }
+    let n = f.matches.len()
+    match f.current {
+        .Some(i) => "${i + 1} of $n$more",
+        .None => if n == 1 { "1 match" } else { "$n$more matches" },
+    }
+}

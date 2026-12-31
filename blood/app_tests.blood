@@ -1,0 +1,467 @@
+namespace drum
+
+priv fn app(shell: str) -> App {
+    App.new(move Place { home: "/", hosts: "mac", shell: shell.clone(), version: "0.1.0" }, Saved.none())
+}
+
+priv fn did(a: App, what: str) -> u64 {
+    let n: u64 = 0
+    for e in a.effects { if e.contains("\"do\":\"$what\"") { n += 1 } }
+    n
+}
+
+priv fn screen_text(a: App) -> str {
+    let out = ""
+    for r in 0..a.pane.term.rows() { out.push("${a.pane.term.row_text(r).trim()}\n") }
+    out.trim()
+}
+
+/// Let the shell talk until the screen shows `want`.
+priv fn until(mut a: App, want: str, now: f64) -> bool needs { std.sys.Fs, std.sys.Clock, pty.PtySys, std.os.Libc } {
+    for _ in 0..500 {
+        let _ = a.read(now)
+        if screen_text(a).contains(want) { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "power on starts a login shell that knows who it is" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        assert a.shell.running && a.fd() >= 0 && a.pid() > 0 && did(a, "shell") == 1
+        a.insert("echo \"$$0|$$TERM|$$COLORTERM|$$TERM_PROGRAM|$$TERM_PROGRAM_VERSION|$$PWD\"\n", 0.0)
+        assert until(mut a, "-sh|xterm-256color|truecolor|Drum|0.1.0|/", 0.0)
+        a.insert("stty size\n", 0.0)
+        assert until(mut a, "24 80", 0.0)
+        a.arrange(Size { w: 456.0, h: 340.0 }, 1.0, Cell { w: 10, h: 20 })
+        a.insert("stty size\n", 0.0)
+        assert until(mut a, "15 40", 0.0)
+        App.finish(move a)
+    }
+}
+
+test "an exited shell says so, waits, and comes back where it was" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        a.insert("printf '\\033]7;file:///tmp\\007\\033[?1000h\\033[?25l'; exit 3\n", 0.0)
+        assert until(mut a, "[shell exited (exit 3)] restarting…", 1.0)
+        assert !a.shell.running && a.fd() == -1 && did(a, "shell_gone") == 1 && a.title == "Drum"
+        assert a.pane.term.modes().mouse_tracking == .None && a.pane.caret().is_some()
+        assert a.next(1.0) == 0.0
+        a.tick(1.2)
+        assert !a.shell.running
+        a.tick(1.7)
+        assert !a.shell.running && a.effects[a.effects.len() - 1].contains("\"path\":\"/tmp\"")
+        a.checked(true, true, 1.7)
+        assert a.shell.running && a.subtitle == "/tmp"
+        a.insert("echo now in $$PWD.\n", 1.7)
+        assert until(mut a, "/tmp.", 1.7)
+        App.finish(move a)
+    }
+}
+
+test "a shell that keeps dying is left alone until power cycle" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/false")
+        a.power(true, 0.0)
+        let now: f64 = 0.0
+        for _ in 0..6 {
+            for _ in 0..300 {
+                if a.shell.running {
+                    let _ = a.read(now)
+                    std.sys.Clock.sleep(std.time.millis(5))
+                }
+            }
+            now += 1.0
+            a.tick(now)
+            a.checked(false, true, now)
+        }
+        assert !a.shell.running && a.shell.restart_at.is_none() && until(mut a, "not restarting", now)
+        a.cycle(now)
+        a.tick(now + 0.2)
+        assert !a.shell.running
+        a.tick(now + 0.4)
+        // Nobody answers: the folder is given up on, not the shell.
+        assert !a.shell.running
+        a.tick(now + 2.5)
+        assert a.shell.running && a.subtitle == "/"
+        App.finish(move a)
+    }
+}
+
+test "a flood is read in pieces and all of it arrives" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        a.pane.keep_lines(5_000)
+        a.insert("seq 1 3000; echo fin''ished\n", 0.0)
+        assert until(mut a, "finished", 0.0)
+        assert a.pane.term.scrollback_len() > 2900
+        App.finish(move a)
+    }
+}
+
+test "password prompts are guarded only while Drum is in front" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        a.activate(true)
+        a.focus(true, 0.0)
+        // A line editor turns echo off too, but not line input; only the pair means a secret.
+        a.insert("stty -echo; echo ask''ing; read x; stty echo\n", 0.0)
+        assert until(mut a, "asking", 0.0)
+        for _ in 0..50 {
+            if did(a, "secret_on") == 0 {
+                std.sys.Clock.sleep(std.time.millis(5))
+                a.focus(false, 0.0)
+                a.focus(true, 0.0)
+            }
+        }
+        assert did(a, "secret_on") > 0
+        a.activate(false)
+        assert did(a, "secret_off") > 0
+        App.finish(move a)
+    }
+}
+
+test "quitting fades once, a logout does not wait" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        assert !a.ask_quit(false, 5.0) && a.quit == .Fading(5.0 + QUIT_PAUSE)
+        a.tick(5.1)
+        assert did(a, "quit") == 0
+        a.tick(5.4)
+        assert did(a, "quit") == 1 && a.ask_quit(false, 5.4)
+        App.finish(move a)
+        let b = app("/bin/sh")
+        b.power(true, 0.0)
+        assert b.ask_quit(true, 1.0)
+        App.finish(move b)
+    }
+}
+
+test "titles, bells, clipboard and links obey their rules" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.place.home = "/tmp"
+        a.activate(true)
+        a.audio.settings.options[1].enabled = true
+        let cues: Vec<Cue> = []
+        a.audio.set_powered(true, mut cues)
+        a.pane.feed("\u{1B}]2;vim\u{07}\u{07}\u{1B}]52;c;aGk=\u{07}", 0.0)
+        a.heed()
+        assert a.title == "vim" && did(a, "title") == 1 && did(a, "copy") == 0 && did(a, "sound") > 0
+        a.clipboard_writes = true
+        a.pane.feed("\u{1B}]52;c;aGk=\u{07}\u{1B}]2;\u{07}", 0.0)
+        a.heed()
+        assert did(a, "copy") == 1 && a.title == "Drum"
+        a.follow("https://e.com")
+        a.follow("vscode://file/x")
+        a.follow("javascript:alert(1)")
+        assert did(a, "open") == 1 && did(a, "ask") == 1 && did(a, "beep") == 1
+        App.finish(move a)
+    }
+}
+
+test "the address shown is the one a click would open, and goes when command does" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.arrange(Size { w: 456.0, h: 340.0 }, 1.0, Cell { w: 10, h: 20 })
+        a.power(true, 0.0)
+        a.pane.set_crt(Crt { enabled: false })
+        a.insert("printf '\\033[2J\\033[H\\033]8;;https://e.com/a\\033\\\\link\\033]8;;\\033\\\\\\n'; echo re''ady; read x; printf '\\033[H\\033]8;;https://e.com/b\\033\\\\link\\033]8;;\\033\\\\\\n'; echo do''ne\n", 0.0)
+        assert until(mut a, "ready", 0.0)
+        let _ = a.pointer(Pointer { motion: .Move, press: .Left, clicks: 0, at: Point { x: 45.0, y: 30.0 }, mods: MOD_COMMAND, now: 0.0 })
+        assert (a.pane.hover.clone() ?? Link { target: "", cells: [] }).target == "https://e.com/a"
+        a.insert("\n", 0.0)
+        assert until(mut a, "done", 0.0)
+        assert (a.pane.hover.clone() ?? Link { target: "", cells: [] }).target == "https://e.com/b"
+        a.hold_command(false, 0.0)
+        assert a.pane.hover.is_none()
+        App.finish(move a)
+    }
+}
+
+test "composed text leaves no trace in the keys after it" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.compose("´", 1)
+        assert a.pane.key_context(true).composing
+        let before = a.pane.revision
+        a.insert("é", 0.0)
+        // Not every program shows what was typed, so the picture is drawn again whatever it does.
+        assert !a.pane.key_context(true).composing && a.pane.revision > before
+        a.compose("´", 1)
+        a.compose("", 0)
+        assert !a.pane.key_context(true).composing
+        App.finish(move a)
+    }
+}
+
+test "key clicks follow the keyboard and never a shortcut" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.activate(true)
+        a.audio.settings.options[2].enabled = true
+        let cues: Vec<Cue> = []
+        a.audio.set_powered(true, mut cues)
+        let before = did(a, "sound")
+        assert a.key(KeyPress { code: 0, text: "a", shifted: "a", base: "a" }, 0.0) == KEY_COMPOSE
+        assert did(a, "sound") == before + 1
+        assert a.key(KeyPress { code: 8, mods: MOD_COMMAND, text: "c", shifted: "c", base: "c" }, 0.0) == KEY_IGNORED
+        assert a.key(KeyPress { code: 0, text: "a", shifted: "a", base: "a", action: .Release }, 0.0) == KEY_IGNORED
+        assert did(a, "sound") == before + 1
+        let flip = KeyPress { code: 31, mods: MOD_COMMAND | MOD_OPTION, text: "ø", shifted: "o", base: "o" }
+        assert a.meta && a.key(flip, 0.0) == KEY_TAKEN && !a.meta && a.effects[a.effects.len() - 1].contains("\"key\":\"optionAsMeta\",\"json\":\"false\"")
+        App.finish(move a)
+    }
+}
+
+test "an idle terminal sleeps, and only what moves is redrawn" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.look.crt.animated = false
+        a.tube.power = .On
+        assert a.next(10.0) == 0.0
+        assert a.draw(10.0) & FRAME_QUADS != 0
+        assert a.next(10.0) == -1.0
+        assert a.draw(10.1) & FRAME_QUADS == 0
+        a.focus(true, 11.0)
+        let _ = a.draw(11.0)
+        assert a.next(11.0) > 0.2 && a.next(11.0) <= 0.25
+        a.look.crt.animated = true
+        assert a.next(11.01) == 0.0 && a.draw(11.01) == 0
+        a.visible = false
+        assert a.next(11.02) == -1.0
+        App.finish(move a)
+    }
+}
+
+test "find selects what it finds, keeps up with output and leaves other selections alone" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.pane.feed("needle one\r\n${"x\r\n".repeat(100)}", 0.0)
+        a.open_find(true)
+        a.search("needle", FindOptions {}, 0.0)
+        assert a.pane.find.status() == "1 of 1" && a.pane.term.viewport_offset() > 50 && a.pane.picked_text() == "needle"
+        a.pane.feed("needle two\r\nneedle three\r\n", 0.1)
+        a.tick(0.1)
+        assert a.pane.find.matches.len() == 1
+        a.tick(0.4)
+        assert a.pane.find.status() == "1 of 3" && did(a, "find") == 1
+        a.command("find_next", 0.5)
+        assert a.pane.find.status() == "2 of 3"
+        a.command("find_previous", 0.5)
+        a.command("find_previous", 0.5)
+        assert a.pane.find.status() == "3 of 3" && a.find_seed() == "needle"
+        a.search("nothing like it", FindOptions {}, 0.6)
+        assert a.pane.picked().is_none()
+        // The bar moves out of the way of a match in the first lines, and closing it keeps the match.
+        a.search("needle three", FindOptions {}, 0.7)
+        assert !a.find_is_low()
+        a.pane.feed("\u{1B}[H\u{1B}[2Jtop needle", 0.8)
+        a.search("top", FindOptions {}, 0.9)
+        assert a.find_is_low()
+        a.open_find(false)
+        assert a.pane.picked_text() == "top"
+        a.pane.select_all()
+        assert a.find_seed() == "" && !a.find_is_low()
+        App.finish(move a)
+    }
+}
+
+test "settings from the Swift app open here, old and new" {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("home", "/Users/j")
+    w.field_str("lang", "de_CH.UTF-8")
+    w.field_bool("dock_bell", false)
+    w.field_bool("clipboard", true)
+    w.key("saved")
+    w.begin_object()
+    w.field_str("crt.v2", "{\"barrelX\":0.03,\"scanlines\":0.4,\"phosphor\":{\"red\":0.36,\"green\":1,\"blue\":0.4,\"bloomRadius\":1,\"bloomStrength\":0.7}}")
+    w.field_str("preset", "\"green\"")
+    w.field_str("font", "\"ibmVGA\"")
+    w.field_str("fontSize", "99")
+    w.field_str("optionAsMeta", "false")
+    w.field_str("scrollback", "5000")
+    w.end_object()
+    w.end_object()
+    let (place, saved) = read_opening(std.bytes.of_str(w.finish()))
+    assert place.home == "/Users/j" && place.lang == "de_CH.UTF-8" && saved.clipboard && !saved.dock_bell && !saved.meta() && saved.history() == 5_000
+    let look = saved.appearance()
+    assert look.preset == .Green && look.face == .IbmVGA && look.size == 16.0
+    assert look.crt.barrel_x == 0.02 && look.crt.scanlines == 0.4 && look.crt.phosphor.bloom_radius == 1.0
+    let (_, junk) = read_opening(std.bytes.of_str("nope"))
+    assert junk.appearance() == Appearance {} && junk.profiles().is_empty() && junk.meta() && junk.history() == 500 && junk.dock_bell
+}
+
+test "accessible text counts the way AppKit does" {
+    let p = Pane.new(Crt {})
+    let _ = p.arrange(Size { w: 156.0, h: 100.0 }, 1.0, Cell { w: 10, h: 20 })
+    p.feed("a漢😀b\r\n12345678901234\u{1B}[1;9H", 0.0)
+    let a = Access.of(p.term, 1)
+    // The caret sits two blanks past the text, and those blanks count.
+    assert a.text == "a漢😀b  \n12345678901234\n" || a.text == "a漢😀b  \n12345678901234"
+    assert a.lines[0] == TextRange { at: 0, length: 7 } && a.lines[1].at == 8 && a.lines[2].at == 18
+    assert a.caret_line == 0 && a.selected == TextRange { at: 7, length: 0 }
+    p.term.set_selection(selection_of(Spot { row: 0, col: 1 }, Spot { row: 0, col: 4 }))
+    let b = Access.of(p.term, 2)
+    assert b.selected == TextRange { at: 1, length: 3 }
+    assert b.line_at(0) == 0 && b.line_at(8) == 1 && b.line_at(19) == 2
+}
+
+test "dropped paths are one shell word each, and strange names are refused" {
+    assert shell_word("/Users/j/My File (1).txt") == "/Users/j/My\\ File\\ \\(1\\).txt"
+    assert shell_word("/tmp/é.txt") == "/tmp/é.txt" && shell_word("$$x;~") == "\\$$x\\;\\~"
+    provide { pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        assert a.drop(["/tmp/a b", "/c"])
+        for bad in ["/tmp/a\nb", "/tmp/\u{03}", "/x\u{9B}", ""] { assert !a.drop(["/ok", bad.clone()]) }
+        App.finish(move a)
+    }
+}
+
+test "the shell's folder comes from the system, a report counts until the next look" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.place.home = "/tmp"
+        a.power(true, 0.0)
+        assert a.subtitle == "~"
+        assert until(mut a, "$$", 0.0) || until(mut a, "#", 0.0)
+        a.tick(0.1)
+        assert did(a, "watch") == 0 && a.next(0.1) <= 0.1
+        a.tick(0.21)
+        assert did(a, "watch") == 1
+        a.saw(Seen { pid: a.pid(), shell: "sh", program: "sh", shells_group: true, path: "/etc", file: "1:2" }, 0.25)
+        assert a.subtitle == "/etc" && a.cwd() == "/etc" && !a.busy
+        a.pane.feed("\u{1B}]7;file:///usr/bin\u{07}", 0.3)
+        a.heed()
+        a.saw(Seen { pid: a.pid(), path: "/old" }, 0.3)
+        assert a.subtitle == "/usr/bin"
+        a.saw(Seen { pid: 1, path: "/other" }, 0.3)
+        a.pane.feed("\u{1B}]7;file://server/remote\u{07}", 0.3)
+        a.heed()
+        assert a.subtitle == "/usr/bin"
+        App.finish(move a)
+    }
+}
+
+test "a program in front is watched, and an idle prompt is not" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.power(true, 0.0)
+        let pid = a.pid()
+        // Whatever a login script turns into within the first second is the shell.
+        a.saw(Seen { pid, shell: "login", program: "vim" }, 0.3)
+        assert !a.busy
+        a.tick(1.1)
+        a.saw(Seen { pid, shell: "myshell", program: "myshell", shells_group: true }, 1.2)
+        assert !a.busy
+        a.saw(Seen { pid, shell: "myshell", program: "vim" }, 5.0)
+        assert a.busy
+        a.tick(5.5)
+        let looks = did(a, "watch")
+        a.tick(6.1)
+        assert did(a, "watch") == looks + 1
+        a.saw(Seen { pid, shell: "myshell", program: "myshell", shells_group: true }, 6.2)
+        assert !a.busy
+        a.tick(60.0)
+        assert did(a, "watch") == looks + 1
+        App.finish(move a)
+    }
+}
+
+test "a login shell that is gone is named and replaced" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live, pty.PtySys, std.os.Libc } {
+        let a = app("/opt/homebrew/bin/fish")
+        a.place.shell_runs = false
+        a.power(true, 0.0)
+        assert screen_text(a).contains("[/opt/homebrew/bin/fish is not a program that can run; using /bin/zsh]")
+        App.finish(move a)
+    }
+}
+
+priv fn ring(mut a: App) {
+    a.pane.feed("\u{07}\u{07}", 0.0)
+    a.heed()
+}
+
+test "the first bell behind another app shows in the Dock until Drum is back" {
+    provide { pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.activate(true)
+        ring(mut a)
+        assert did(a, "dock") == 0
+        a.activate(false)
+        ring(mut a)
+        ring(mut a)
+        assert did(a, "dock") == 1
+        a.activate(true)
+        assert did(a, "dock") == 2
+        a.change("dock_bell", "false", 0.0)
+        a.activate(false)
+        ring(mut a)
+        assert did(a, "dock") == 2 && did(a, "save_flag") == 1
+        App.finish(move a)
+    }
+}
+
+test "the caret shows as soon as it has moved" {
+    provide { pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.pane.focus(true, 0.0)
+        a.pane.feed("ab", 0.3)
+        let c = a.pane.caret() ?? Caret { row: 9, col: 9, cells: 1, shape: .Block, blink: false }
+        assert c.blink && a.pane.caret_lit(c, 0.31) && !a.pane.caret_lit(c, 0.56)
+        a.pane.feed("\u{1B}[D", 0.56)
+        assert a.pane.caret_lit(c, 0.57)
+        a.pane.feed("\u{1B}[31m", 0.9)
+        assert !a.pane.caret_lit(c, 0.9)
+        a.pane.still_caret = true
+        assert (a.pane.caret() ?? c).blink == false
+        App.finish(move a)
+    }
+}
+
+test "a picture drawn in one go shows once it is whole" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.look.crt.animated = false
+        a.tube.power = .On
+        let _ = a.draw(1.0)
+        a.pane.feed("\u{1B}[?2026hhalf", 2.0)
+        assert a.draw(2.0) == 0 && a.next(2.0) > 0.9
+        // A program that never finishes is not waited for.
+        assert a.next(3.1) == 0.0 && a.draw(3.1) & FRAME_QUADS != 0
+        a.pane.feed("\u{1B}[?2026l", 3.2)
+        assert a.draw(3.2) & FRAME_QUADS != 0
+        App.finish(move a)
+    }
+}
+
+test "the menus scroll, clear and reset" {
+    provide { std.sys.SystemFs, pty.PtySys, std.os.Libc } {
+        let a = app("/bin/sh")
+        a.pane.feed("x\r\n".repeat(200), 0.0)
+        a.command("scroll_top", 1.0)
+        assert a.pane.term.viewport_offset() == a.pane.term.scrollback_len()
+        a.command("page_down", 1.0)
+        assert a.pane.term.viewport_offset() == a.pane.term.scrollback_len() - a.pane.term.rows()
+        a.command("scroll_bottom", 1.0)
+        assert a.pane.term.viewport_offset() == 0
+        a.command("page_up", 1.0)
+        assert a.pane.term.viewport_offset() == a.pane.term.rows()
+        assert !a.can("copy") && !a.can("reset_terminal")
+        a.command("clear", 1.0)
+        assert a.pane.term.scrollback_len() == 0
+        a.pane.feed("\u{1B}[?1049h", 2.0)
+        a.pane.outbox.clear()
+        assert !a.can("clear")
+        App.finish(move a)
+    }
+}

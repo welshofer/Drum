@@ -1,0 +1,145 @@
+/// The lines above the screen: how many are kept, clearing them, and giving the terminal back in
+/// good order after a program has left it garbled.
+namespace drum
+
+/// What a new Drum keeps, and the choices in the settings.
+pub const HISTORY: u64 = 500
+pub const HISTORIES: [u64; 4] = [500, 1_000, 5_000, 10_000]
+
+/// The emulator limits its history in bytes, which would make it depend on the window's width.
+/// People choose lines.
+pub fn Pane.keep_lines(mut p: Pane, lines: u64) {
+    if p.history == lines { return }
+    p.history = lines
+    p.limit_history()
+    p.touch()
+}
+
+/// Room for the chosen lines at this size, for the emulator to grow into.
+priv fn history_bytes(rows: u64, cols: u64, lines: u64) -> u64 {
+    let per_page = vt.PAGE_CELL_BYTES / 8 / std.num.max(cols, 1)
+    let pages = std.num.max((rows + lines + per_page - 1) / per_page + 1, (rows + per_page - 1) / per_page + 2)
+    pages * vt.PAGE_CELL_BYTES
+}
+
+/// Before a resize, which rebuilds the store by this figure.
+pub fn Pane.budget_history(mut p: Pane, rows: u64, cols: u64) {
+    let bytes = history_bytes(rows, cols, p.history)
+    p.term.scrollback_bytes = bytes
+    p.term.primary.max_bytes = bytes
+}
+
+/// Applies the limit to what is there now. Also after a full reset, which builds a new store.
+pub fn Pane.limit_history(mut p: Pane) {
+    let rows = p.term.rows()
+    p.budget_history(rows, p.term.cols())
+    let pages = p.term.scrollback_bytes / vt.PAGE_CELL_BYTES
+    let want = rows + p.history
+    if p.term.primary.pages.ring.len() < pages {
+        // The ring of pages has to be a power of two, oldest page first.
+        let size: u64 = 1
+        while size < pages { size *= 2 }
+        let ring: Vec<u32> = Vec.filled<u32>(size, 0)
+        for i in 0..p.term.primary.pages.ring_count {
+            ring[i] = p.term.primary.pages.ring[(p.term.primary.pages.ring_head + i) & p.term.primary.pages.ring_mask]
+        }
+        p.term.primary.pages.ring = ring
+        p.term.primary.pages.ring_head = 0
+        p.term.primary.pages.ring_mask = size - 1
+    }
+    p.term.primary.pages.max_pages = std.num.max(pages, p.term.primary.pages.ring_count)
+    p.term.primary.pages.max_total_rows = want
+    if p.term.primary.pages.total_rows > want { p.drop_lines(want) }
+}
+
+pub fn Pane.history_is_limited(p: Pane) -> bool { p.term.primary.pages.max_total_rows == p.term.rows() + p.history }
+
+/// Keeps the newest `rows` rows and everything that points into them.
+priv fn Pane.drop_lines(mut p: Pane, rows: u64) {
+    let gone = p.term.primary.pages.total_rows - rows
+    p.term.primary.pages.drop_oldest(rows)
+    p.term.primary.evicted_rows += gone
+    p.term.primary.marks.evict_before(gone)
+    if p.term.primary.selection is .Some(old) { p.term.primary.selection = vt.selection_evict_before(old, gone) }
+    if p.term.kitty_placement_count() > 0 { p.term.sink.kitty.prune_before_abs_row(p.term.primary.evicted_rows) }
+    p.term.sink.kitty_last_pruned = p.term.primary.evicted_rows
+    p.term.primary.scroll_offset = std.num.min(p.term.primary.scroll_offset, p.term.primary.scrollback_len())
+    p.term.primary.invalidate_row_cache()
+    p.term.primary.mark_all_dirty()
+}
+
+/// Drops the history and the screen above the line being typed, which moves to the top. The program
+/// is not told: shells find their line by where the cursor is in it, not by where it is on the
+/// screen. Nothing goes through the parser either, since a sequence could still be arriving.
+pub fn Pane.clear_to_start(mut p: Pane) {
+    if p.term.is_alt_screen() { return }
+    p.pick(.None)
+    p.to_bottom()
+    let live = p.term.primary.live_abs_row(0)
+    let cursor = p.term.primary.cursor.row
+    // A line that wraps is one line to the shell, even if it began in the history.
+    let start = live + cursor
+    while start > 0 && p.term.primary.row_meta(start - 1).is_wrapped() { start -= 1 }
+    let above = start.saturating_sub(live)
+    p.drop_lines(p.term.rows() + live.saturating_sub(start))
+    for _ in 0..above { p.term.primary.evicted_rows += p.term.primary.pages.append_blank_row(0) }
+    if above > 0 { p.drop_lines(p.term.rows()) }
+    p.term.primary.cursor.row = cursor - above
+    if p.term.primary.saved is .Some(old) { p.term.primary.saved = .Some(vt.SavedCursor { row: old.row.saturating_sub(above), ..old }) }
+    p.settle_rows()
+}
+
+/// Ends every mode, colour and character set a program may have left behind, on both screens. The
+/// screen and the history stay.
+pub fn Pane.reset_modes(mut p: Pane) {
+    // A sequence cut off half way would swallow whatever comes next.
+    p.tap = Tap.new()
+    p.term.parser.reset()
+    if p.term.is_alt_screen() { p.term.feed_str("\u{1B}[?1049l") }
+    let at = p.term.primary.cursor
+    p.term.feed_str("\u{1B}[!p\u{1B}[0m\u{1B}[r\u{1B}[1 q\u{1B}]8;;\u{07}\u{1B}]104\u{07}\u{1B}]110\u{07}\u{1B}]111\u{07}\u{1B}]112\u{07}")
+    let modes = vt.Modes.default()
+    modes.color_scheme = p.term.modes.color_scheme
+    modes.cursor_blink = true
+    p.term.modes = modes
+    p.term.primary.kitty.reset()
+    p.term.alt.kitty.reset()
+    p.term.primary.cursor.row = at.row
+    p.term.primary.cursor.col = at.col
+    p.term.primary.cursor.pending_wrap = at.pending_wrap
+    p.term.primary.invalidate_row_cache()
+    p.progress = .None
+    p.prompt = Prompt {}
+    p.titles.clear()
+    p.shift_taken = false
+    // Nobody who is running now has asked any of this.
+    let unheard: Vec<vt.Event> = []
+    p.term.drain_events(mut unheard)
+    p.notices.push(.Title(""))
+    p.touch()
+}
+
+/// Leaving a full-screen program can bring the cursor back to where text is or follows. Moves it to
+/// the last line of text, and says whether it is at the end of one.
+pub fn Pane.go_below_text(mut p: Pane) -> bool {
+    let s = p.term.primary
+    let last = s.rows
+    while last > 0 && row_length(s, s.live_abs_row(last - 1)) == 0 { last -= 1 }
+    if last == 0 || last - 1 < s.cursor.row { return false }
+    if last - 1 == s.cursor.row { return row_length(s, s.live_abs_row(last - 1)) > s.cursor.col }
+    p.term.feed_str("\u{1B}[${last}H")
+    true
+}
+
+/// ⌥⌘R, for a terminal that a program has left garbled. The one that is running has asked for none
+/// of this, so it hears nothing. It keeps its protection of pasted lines: without that a shell would
+/// run them at once.
+pub fn Pane.reset(mut p: Pane) {
+    let full_screen = p.term.is_alt_screen()
+    let marks = p.term.modes().bracketed_paste
+    p.reset_modes()
+    if marks { p.term.feed_str("\u{1B}[?2004h") }
+    if full_screen && p.go_below_text() { p.term.feed_str("\r\n") }
+    // A full-screen program can still leave its screen, which brings back the saved cursor.
+    p.term.feed_str("\u{1B}7")
+}

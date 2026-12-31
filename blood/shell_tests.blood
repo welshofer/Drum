@@ -1,0 +1,60 @@
+namespace drum
+
+test "a shell that exits is replaced and says why" {
+    let s = Shell {}
+    assert s.can_start() && s.launched(true) == "" && !s.can_start()
+    assert s.exited(.Exited(3), 100.0) == "\r\n\u{1B}[2m[shell exited (exit 3)] restarting…\u{1B}[0m\r\n"
+    assert !s.restart_due(100.5) && s.restart_due(100.6)
+}
+
+test "a shell that keeps dying is left alone after five restarts a minute" {
+    let s = Shell {}
+    let said = ""
+    for i in 0..6 {
+        let _ = s.launched(true)
+        said = s.exited(.Signaled(9), 10.0 + i.to_f64())
+    }
+    assert said.contains("(signal 9) 5 times in a minute; not restarting. ⌘R to try again]")
+    assert s.restart_at.is_none() && s.can_start()
+    s.forgive()
+    assert s.exited(.Exited(0), 20.0).contains("restarting") && s.restart_at.is_some()
+    let slow = Shell {}
+    for i in 0..9 { assert slow.exited(.Exited(0), 61.0 * i.to_f64()).contains("restarting") }
+}
+
+test "launch failures offer a retry three times" {
+    let s = Shell {}
+    for i in 1..5 {
+        let said = s.launched(false)
+        assert !s.can_start() && s.failures == i
+        assert said.contains(if i < 4 { "Use Tube → Retry Shell (⌘⇧R)." } else { "Reopen Drum to try again." })
+        assert s.retry() == (i < 4)
+    }
+}
+
+test "closing ends it for good" {
+    let s = Shell { running: true, closing: true }
+    assert s.exited(.Exited(0), 0.0) == "" && s.restart_at.is_none() && !s.can_start() && !s.retry()
+}
+
+test "exit statuses read plainly" {
+    assert describe(.Exited(0)) == "exit 0" && describe(.Signaled(15)) == "signal 15"
+    assert describe(.Unknown) == "termination status unavailable"
+}
+
+test "the shell is told it is a login shell and which terminal it is in" {
+    let (tool, args) = shell_command("/bin/zsh", true)
+    assert tool == "/bin/bash" && args[4] == "-zsh" && args[5] == "/bin/zsh"
+    assert shell_command("/opt/fish", false) == ("/opt/fish", ["-l"])
+    match shell_env("/bin/zsh", "0.1.0", "de_CH.UTF-8") {
+        .Overlay { set, .. } => {
+            assert set.contains(("TERM", "xterm-256color")) && set.contains(("TERM_PROGRAM", "Drum")) && set.len() == 6
+            assert set.contains(("TERM_PROGRAM_VERSION", "0.1.0")) && set.contains(("LANG", "de_CH.UTF-8"))
+        },
+        _ => { assert false },
+    }
+    match shell_env("/bin/zsh", "", "") {
+        .Overlay { set, unset } => { assert set.len() == 4 && unset == ["TERM_PROGRAM_VERSION"] },
+        _ => { assert false },
+    }
+}

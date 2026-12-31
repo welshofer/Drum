@@ -1,0 +1,61 @@
+namespace drum
+
+priv fn shape(cp: str) -> Vec<u8> {
+    let a = Atlas.new()
+    a.reset(Cell { w: 10, h: 20 })
+    let _ = a.glyph(cp, 0, 1)
+    match a.jobs[0].clone() { .Shape { coverage, .. } => coverage, .Text { .. } => [] }
+}
+
+priv fn at(c: [u8], x: u64, y: u64) -> u8 { c[(y + 3) * 16 + x + 3] }
+
+test "a cluster is drawn once and found again" {
+    let a = Atlas.new()
+    a.reset(Cell { w: 10, h: 20 })
+    let first = a.glyph("a", 0, 1)
+    assert first == .Some(Slot { x: 0, y: 0, w: 16, h: 26 }) && a.glyph("a", 0, 1) == first
+    assert a.jobs.len() == 1
+    assert a.glyph("a", FACE_BOLD, 1) != first && a.glyph("漢", 0, 2) == .Some(Slot { x: 32, y: 0, w: 26, h: 26 })
+    let before = a.generation
+    a.reset(Cell { w: 12, h: 20 })
+    assert a.generation == before + 1 && a.jobs.is_empty()
+}
+
+test "a full atlas says so instead of overlapping" {
+    let a = Atlas.new()
+    a.side = 2048
+    a.reset(Cell { w: 500, h: 500 })
+    let got: u64 = 0
+    for i in 0..20 { if a.glyph("g$i", 0, 1).is_some() { got += 1 } }
+    assert got == 9
+}
+
+test "boxes and blocks reach the cell edges exactly" {
+    let full = shape("█")
+    for y in 0..20u64 { for x in 0..10u64 { assert at(full, x, y) == 255 } }
+    assert full[0] == 0 && full[16 * 3 + 2] == 0
+    let line = shape("─")
+    assert at(line, 0, 10) == 255 && at(line, 9, 10) == 255 && at(line, 5, 0) == 0
+    let cross = shape("┼")
+    assert at(cross, 5, 0) == 255 && at(cross, 5, 19) == 255 && at(cross, 0, 10) == 255
+    let half = shape("▄")
+    assert at(half, 4, 9) == 0 && at(half, 4, 10) == 255
+    let shade = shape("▒")
+    assert at(shade, 4, 9) == 128
+}
+
+test "curves, diagonals and powerline shapes are smooth" {
+    let arc = shape("╭")
+    assert arc.any({ v => v > 0 && v < 255 }) && at(arc, 5, 19) > 200 && at(arc, 0, 0) == 0
+    let arrow = shape("\u{E0B0}")
+    assert at(arrow, 0, 10) == 255 && at(arrow, 9, 0) == 0
+    assert shape("⠿").any({ v => v == 255 })
+}
+
+test "arabic letters join their neighbours" {
+    let beh: u32 = 0x628
+    let alef: u32 = 0x627
+    assert joined("ب", beh, beh, beh) == "\u{200D}ب\u{200D}" && joined("ب", 0, beh, alef) == "ب\u{200D}"
+    assert joined("ا", beh, alef, beh) == "\u{200D}ا" && joined("ب", alef, beh, 0) == "ب"
+    assert joined("a", beh, 97, beh) == "a"
+}

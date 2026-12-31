@@ -1,0 +1,61 @@
+namespace drum
+
+priv fn link_at(t: vt.Terminal, row: u64, col: u64) -> str needs { std.sys.Fs } {
+    match LinkFinder.new().at(screen(t), Spot { row, col }, "/tmp", "/etc") { .Some(l) => l.target, .None => "" }
+}
+
+priv fn showing(rows: u64, cols: u64, text: str) -> vt.Terminal {
+    let t = vt.Terminal.new(rows, cols)
+    t.feed_str(text)
+    t
+}
+
+test "printed urls and paths are links and prose is not" {
+    provide { std.sys.SystemFs } {
+        let t = showing(12, 80, "see https://example.com/a(b)?c=d, then ./src/main.swift:12:4\r\n/usr/local/bin ~/notes.md src/a.txt mailto:a@b.c\r\nnothing here $5/month")
+        assert link_at(t, 0, 10) == "https://example.com/a(b)?c=d" && link_at(t, 0, 0) == ""
+        assert link_at(t, 0, 45) == "./src/main.swift:12:4"
+        assert link_at(t, 1, 3) == "/usr/local/bin" && link_at(t, 1, 20) == "~/notes.md" && link_at(t, 1, 30) == "src/a.txt"
+        assert link_at(t, 1, 40) == "mailto:a@b.c" && link_at(t, 2, 3) == "" && link_at(t, 2, 15) == ""
+    }
+}
+
+test "marked links cover every row they wrapped onto" {
+    provide { std.sys.SystemFs } {
+        let t = showing(4, 10, "ab\u{1B}]8;;https://x.y/z\u{1B}\\0123456789\u{1B}]8;;\u{1B}\\cd")
+        let l = LinkFinder.new().at(screen(t), Spot { row: 1, col: 0 }, "", "") ?? Link { target: "", cells: [] }
+        assert l == Link { target: "https://x.y/z", cells: [Span { row: 0, from: 2, to: 10 }, Span { row: 1, from: 0, to: 2 }] }
+        assert link_at(t, 1, 3) == ""
+    }
+}
+
+test "a printed link survives soft wraps and an editor's own line breaks" {
+    provide { std.sys.SystemFs } {
+        let t = showing(4, 20, "https://example.com/one/two/three ok")
+        assert link_at(t, 1, 2) == "https://example.com/one/two/three"
+        let e = showing(4, 20, "https://example.com/\r\n  one/two done")
+        assert link_at(e, 0, 5) == "https://example.com/one/two" && link_at(e, 1, 4) == "https://example.com/one/two"
+        let apart = showing(4, 20, "short https://e.com\r\nnext line")
+        assert link_at(apart, 0, 10) == "https://e.com" || link_at(apart, 0, 10) == "https://e.comnext"
+    }
+}
+
+test "hostile text can't stall the finder" {
+    provide { std.sys.SystemFs } {
+        let t = showing(4, 200, "https://[${"a".repeat(150)}")
+        let _ = link_at(t, 0, 20)
+        let d = showing(4, 200, "https://example.com/a${".".repeat(120)}")
+        assert link_at(d, 0, 3) == "https://example.com/a"
+    }
+}
+
+test "a path with spaces is a link when the file is there" {
+    provide { std.sys.SystemFs } {
+        let dir = "/tmp/drum link test"
+        assert try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write("$dir/my notes.txt", std.bytes.of_str("x"))?; true } catch { std.sys.IoError { .. } => false }
+        let t = showing(4, 100, "open /tmp/drum link test/my notes.txt now or /tmp/drum gone.txt")
+        for col in [6u64, 12, 30, 36] { assert link_at(t, 0, col) == "/tmp/drum link test/my notes.txt" }
+        assert link_at(t, 0, 39) == "" && link_at(t, 0, 47) == "/tmp/drum"
+        let _ = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+    }
+}

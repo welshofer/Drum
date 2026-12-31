@@ -1,0 +1,141 @@
+/// Links under the pointer: the ones programs mark (OSC 8) and the ones they merely print.
+namespace drum
+
+@derive(Eq, Show)
+pub struct Link {
+    pub target: str
+    pub cells: Vec<Span>
+}
+
+pub fn Link.covers(l: Link, at: Spot) -> bool {
+    l.cells.any({ c => c.row == at.row && at.col >= c.from && at.col < c.to })
+}
+
+// The pattern SwiftTerm uses for printed URLs and paths, which it adapted from Ghostty
+// (both MIT; see THIRD_PARTY_NOTICES.md), less its guesses about spaces: a path with spaces in it is
+// a link when a file of that name exists. The engine runs it with a step budget, so hostile
+// output can't stall the terminal.
+priv const SCHEME: str = "(?:https?://|mailto:|ftp://|file:|ssh:|git://|ssh://|tel:|magnet:|ipfs://|ipns://|gemini://|gopher://|news:)(?:(?:\\[[:0-9a-fA-F]+\\](?::[0-9]+)?)|[\\w\\-.~:/?#@!$$&*+,;=%](?:[\\(\\[]\\w*[\\)\\]])?)+(?<![,.])"
+priv const PATH: str = "[\\w\\-.~:/?#@!$$&*+;=%]"
+priv const DOTTED: str = "(?=[\\w\\-.~:/?#@!$$&*+;=%]*\\.)"
+priv const ROOTED: str = "(?:\\.\\./|\\./|(?<!\\w)~/|(?:\\w[\\w\\-.]*/)*(?<!\\w)\\$$[A-Za-z_]\\w*/|\\.\\w[\\w\\-.]*/|(?<![\\w~/])/(?!/))"
+
+pub fn link_pattern() -> str {
+    "$SCHEME|$ROOTED$PATH+(?<!:)|$DOTTED(?<!\\w)\\w[\\w\\-.]*/$PATH+(?<!:)"
+}
+
+pub struct LinkFinder { priv matcher: Option<regex.PcreMatcher> }
+
+pub fn LinkFinder.new() -> LinkFinder {
+    let m: Option<regex.PcreMatcher> = try { .Some(regex.compile_pcre(link_pattern())?) } catch { regex.Refused { .. } => .None }
+    LinkFinder { matcher: move m }
+}
+
+/// The marked link at this cell, across every row it was wrapped onto.
+priv fn marked_link(s: vt.Screen, at: Spot) -> Option<Link> {
+    let .Some(link) = hyperlink(s, at) else { return .None }
+    let (from, to) = line_rows(s, at.row)
+    let cells: Vec<Span> = []
+    for row in from..to + 1 {
+        let col: u64 = 0
+        while col < s.cols {
+            let start = col
+            while col < s.cols && hyperlink(s, Spot { row, col }) == .Some(link.clone()) { col += 1 }
+            if col > start { cells.push(Span { row, from: start, to: col }) } else { col += 1 }
+        }
+    }
+    .Some(Link { target: link.uri, cells })
+}
+
+priv fn hyperlink(s: vt.Screen, at: Spot) -> Option<vt.Hyperlink> {
+    let c = cell_at(s, at.row, at.col)
+    if c.width_bits() == vt.WIDE_TAIL && at.col > 0 { return hyperlink(s, Spot { row: at.row, col: at.col - 1 }) }
+    if !c.has_hyperlink() { return .None }
+    let loc = s.pages.locate(at.row)
+    s.pages.pages[loc.page_id.to_u64()].links.get_for_cell((loc.cell_off + at.col).to_u32())
+}
+
+pub fn LinkFinder.at(f: LinkFinder, s: vt.Screen, at: Spot, home: str, cwd: str) -> Option<Link> needs { std.sys.Fs } {
+    if at.row >= s.pages.total_rows || at.col >= s.cols { return .None }
+    if marked_link(s, at) is .Some(l) { return .Some(l) }
+    let (from, to) = line_rows(s, at.row)
+    if from == to {
+        // Editors break long links themselves. Join rows only where a link really crosses.
+        while from > 0 && at.row - from < 8 && f.crosses(s, from - 1) { from -= 1 }
+        while to + 1 < s.pages.total_rows && to - at.row < 8 && f.crosses(s, to) { to += 1 }
+        if from < to { return f.printed(s, hard_joined(s, from, to), at, home, cwd) }
+    }
+    f.printed(s, joined_line(s, from, to), at, home, cwd)
+}
+
+/// Every printed link in the line; the one under `at` wins.
+priv fn LinkFinder.printed(f: LinkFinder, s: vt.Screen, l: Line, at: Spot, home: str, cwd: str) -> Option<Link> needs { std.sys.Fs } {
+    let .Some(m) = f.matcher else { return .None }
+    let bytes = l.text.view_of()
+    let from: u64 = 0
+    while from < bytes.len() {
+        let .Some(hit) = m.find_at(bytes, from) else { return .None }
+        if hit.hi <= hit.lo { from = hit.hi + 1; continue }
+        let end = with_spaces(l.text, hit, home, cwd)
+        from = end
+        if hit.lo > 0 && bytes[hit.lo - 1] == '$' { continue }
+        let cells = l.cells(s, hit.lo, end)
+        let link = Link { target: l.text.to_str_range(hit.lo, end) ?? "", cells }
+        if link.covers(at) { return .Some(link) }
+    }
+    .None
+}
+
+/// Where a path really ends: past a space or several when a file of the longer name exists.
+priv fn with_spaces(text: std.bytes.Bytes, hit: regex.Span, home: str, cwd: str) -> u64 needs { std.sys.Fs } {
+    let bytes = text.view_of()
+    if std.bytes.find(bytes, hit.lo, hit.hi, "://") < hit.hi { return hit.hi }
+    let best = hit.hi
+    let words: u64 = 0
+    let at = hit.hi
+    while at < bytes.len() && bytes[at] == ' ' && words < 6 {
+        at += 1
+        while at < bytes.len() && bytes[at] != ' ' { at += 1 }
+        words += 1
+        let longer = text.to_str_range(hit.lo, at) ?? ""
+        if longer != "" && existing_file(longer, home, cwd).is_some() { best = at }
+    }
+    best
+}
+
+priv fn indent(s: vt.Screen, row: u64) -> u64 {
+    for col in 0..s.cols {
+        let cp = scalar_of(s, row, cell_at(s, row, col))
+        if cp != 0 && cp != 32 { return col }
+    }
+    s.cols
+}
+
+priv fn hard_joined(s: vt.Screen, from: u64, to: u64) -> Line {
+    let l = Line.new()
+    for row in from..to + 1 { l.add(s, row, if row > from { indent(s, row) } else { 0 }, row_end(s, row)) }
+    l
+}
+
+/// Whether a printed link runs off the end of `row` and carries on at the start of the next.
+priv fn LinkFinder.crosses(f: LinkFinder, s: vt.Screen, row: u64) -> bool {
+    let .Some(m) = f.matcher else { return false }
+    let end = row_end(s, row)
+    if end + std.num.max(2, s.cols / 5) <= s.cols || end == 0 || row_end(s, row + 1) == 0 { return false }
+    let seam = Line.new()
+    seam.add(s, row, end.saturating_sub(96), end)
+    let cut = seam.text.len()
+    let next = indent(s, row + 1)
+    seam.add(s, row + 1, next, std.num.min(row_end(s, row + 1), next + 96))
+    let bytes = seam.text.view_of()
+    if !link_byte(bytes[cut - 1]) || cut >= bytes.len() || !link_byte(bytes[cut]) { return false }
+    let from: u64 = 0
+    while from < cut {
+        let .Some(hit) = m.find_at(bytes, from) else { return false }
+        if hit.lo < cut && hit.hi > cut { return hit.lo == 0 || bytes[hit.lo - 1] != '$' }
+        from = std.num.max(hit.hi, from + 1)
+    }
+    false
+}
+
+priv fn link_byte(b: u8) -> bool { b > 0x20 && b < 0x7f && b != '"' && b != '<' && b != '>' && b != '|' && b != '`' }

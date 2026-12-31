@@ -1,0 +1,616 @@
+/// Draws the flat picture behind the glass: a list of rectangles in device pixels, each a
+/// fill, a glyph from the atlas, an image or an outline. The host copies the list to the GPU
+/// and knows nothing about terminals.
+namespace drum
+
+/// Sixteen numbers per rectangle; `struct Quad` in CRT.metal.
+pub const QUAD: u64 = 16
+
+@derive(Copy, Eq, Show)
+pub struct Box { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+priv const FILL: f32 = 0.0
+priv const GLYPH: f32 = 1.0
+priv const IMAGE: f32 = 2.0
+priv const RING: f32 = 3.0
+
+/// Which stored image an image rectangle shows, for the host's texture cache.
+@derive(Copy, Eq, Show)
+pub struct Picture { pub image: u32, pub version: u64 }
+
+pub struct Frame {
+    pub quads: Vec<f32>
+    pub pictures: Vec<Picture> = []
+    /// The atlas filled up part-way; the caller makes room and draws again.
+    pub overflow: bool = false
+}
+
+pub fn Frame.new() -> Frame { Frame { quads: [] } }
+
+pub fn Frame.count(f: Frame) -> u64 { f.quads.len() / QUAD }
+
+priv fn Frame.push(mut f: Frame, b: Box, c: Rgba, kind: f32, extra: f32, u: Box) {
+    for v in [b.x, b.y, b.w, b.h, u.x, u.y, u.w, u.h, c.r, c.g, c.b, c.a, kind, extra, 0.0, 0.0] { f.quads.push(v) }
+}
+
+priv const NOWHERE: Box = Box { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+
+priv fn Frame.fill(mut f: Frame, b: Box, c: Rgba) {
+    if b.w > 0.0 && b.h > 0.0 { f.push(b, c, FILL, 0.0, NOWHERE) }
+}
+
+/// A slot drawn with its cell at `x, y`, stretched for double-size lines.
+priv fn Frame.glyph(mut f: Frame, slot: Option<Slot>, pad: u32, x: f32, y: f32, zoom: Zoom, c: Rgba) {
+    let .Some(s) = slot else {
+        f.overflow = true
+        return
+    }
+    let p = pad.to_f32()
+    let u = Box { x: s.x.to_f32(), y: s.y.to_f32(), w: s.w.to_f32(), h: s.h.to_f32() }
+    if zoom.half == 0 {
+        f.push(Box { x: x - p * zoom.x, y: y - p, w: u.w * zoom.x, h: u.h }, c, GLYPH, 0.0, u)
+        return
+    }
+    // One half of a double-height line: the matching half of the cell, twice as tall.
+    let half = (u.h - p * 2.0) * 0.5
+    let top = if zoom.half == 1 { u.y + p } else { u.y + p + half }
+    f.push(Box { x: x - p * 2.0, y, w: u.w * 2.0, h: half * 2.0 }, c, GLYPH, 0.0, Box { x: u.x, y: top, w: u.w, h: half })
+}
+
+@derive(Copy, Eq)
+priv struct Zoom { priv x: f32 = 1.0, priv half: u8 = 0 }
+
+priv fn zoom_of(size: vt.LineSize) -> Zoom {
+    match size {
+        .Single => Zoom {},
+        .DoubleWidth => Zoom { x: 2.0 },
+        .DoubleHeightTop => Zoom { x: 2.0, half: 1 },
+        .DoubleHeightBottom => Zoom { x: 2.0, half: 2 },
+    }
+}
+
+/// Colours of a style after bold, dim and reverse have had their say.
+@derive(Copy, Eq, Show)
+pub struct Ink { pub text: Rgba, pub back: Option<Rgba>, pub line: Rgba }
+
+pub fn ink_of(st: vt.Style, p: vt.Palette, reverse_screen: bool) -> Ink {
+    let bold = st.has_attr(vt.ATTR_BOLD)
+    let pick = match st.fg() {
+        .Default => p.get(.Foreground),
+        .Indexed(i) => p.get(.Palette(if bold && i < 8 { i + 8 } else { i })),
+        .Rgb { r, g, b } => vt.Rgb.new(r, g, b),
+    }
+    let back = match st.bg() {
+        .Default => p.get(.Background),
+        .Indexed(i) => p.get(.Palette(i)),
+        .Rgb { r, g, b } => vt.Rgb.new(r, g, b),
+    }
+    let swap = st.has_attr(vt.ATTR_REVERSE) != reverse_screen
+    let text = Rgba.of(if swap { back } else { pick })
+    let under = Rgba.of(if swap { pick } else { back })
+    if st.has_attr(vt.ATTR_DIM) {
+        text = Rgba { r: (text.r + under.r) * 0.5, g: (text.g + under.g) * 0.5, b: (text.b + under.b) * 0.5 }
+    }
+    let line = match st.underline_color() {
+        .Default => text,
+        .Indexed(i) => Rgba.of(p.get(.Palette(i))),
+        .Rgb { r, g, b } => Rgba.of(vt.Rgb.new(r, g, b)),
+    }
+    let clear = under.r == 0.0 && under.g == 0.0 && under.b == 0.0
+    Ink { text, back: if clear { .None } else { .Some(under) }, line }
+}
+
+/// How bright the tube shows a colour in monochrome, near enough: the mask's own mix.
+priv fn shine(c: Rgba) -> f32 {
+    let light = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+    0.4 * std.f32.min(1.0, light / 0.6) + 0.6 * std.f32.max(c.r, std.f32.max(c.g, c.b))
+}
+
+/// One phosphor has no hues to tell text from its background, so where the two would glow
+/// alike the text goes dark. A black background is no light at all.
+pub fn Ink.one_colour(i: Ink, black: bool) -> Ink {
+    if black { return Ink { back: .None, ..i } }
+    let .Some(back) = i.back else { return i }
+    let b = shine(back)
+    if b < 0.35 || i.text == back || std.f32.abs(shine(i.text) - b) > 0.35 { return i }
+    Ink { text: BLACK, line: BLACK, ..i }
+}
+
+priv fn Pane.ink(p: Pane, st: vt.Style) -> Ink {
+    let reverse = p.term.modes().reverse_video
+    let i = ink_of(st, p.term.palette, reverse)
+    if p.crt.colour_mode == .PreserveColours { return i }
+    let swap = st.has_attr(vt.ATTR_REVERSE) != reverse
+    i.one_colour(!swap && st.bg() == vt.Color.Indexed(0))
+}
+
+priv fn underline_of(u: vt.Underline) -> UnderlineStyle {
+    match u {
+        .None => .None, .Single => .Single, .Double => .Double, .Curly => .Curly, .Dotted => .Dotted, .Dashed => .Dashed,
+    }
+}
+
+/// Where things are in the stage, in device pixels.
+@derive(Copy, Eq)
+priv struct Grid { priv left: f32, priv top: f32, priv w: f32, priv h: f32, priv cols: u64, priv rows: u64 }
+
+priv fn Grid.box(g: Grid, row: u64, from: u64, to: u64) -> Box {
+    Box { x: g.left + from.to_f32() * g.w, y: g.top + row.to_f32() * g.h, w: (to - from).to_f32() * g.w, h: g.h }
+}
+
+priv fn Pane.grid(p: Pane) -> Grid {
+    Grid {
+        left: std.f32.round(INSET_LEFT * p.scale), top: std.f32.round(INSET_TOP * p.scale)
+        w: p.cell.w.to_f32(), h: p.cell.h.to_f32(), cols: p.term.cols(), rows: p.term.rows()
+    }
+}
+
+/// Draw everything. When the atlas is full it grows, or is cleared at its largest, and the frame starts over.
+pub fn Pane.draw(mut p: Pane, now: f64) -> Frame {
+    let f = Frame.new()
+    p.paint(mut f, now)
+    for _ in 0..ATLAS_SIDES.len() {
+        if !f.overflow { break }
+        p.atlas.grow()
+        f = Frame.new()
+        p.paint(mut f, now)
+    }
+    f
+}
+
+priv fn Pane.paint(mut p: Pane, mut f: Frame, now: f64) {
+    let g = p.grid()
+    p.paint_backs(mut f, g)
+    p.paint_images(mut f, g, false)
+    for row in 0..g.rows { p.paint_text(mut f, g, row, now) }
+    p.paint_images(mut f, g, true)
+    if p.marked.is_empty() { p.paint_caret(mut f, g, now) } else { p.paint_marked(mut f, g) }
+    p.paint_hover(mut f, g)
+    p.paint_scroll_bar(mut f, g, now)
+    p.paint_progress(mut f, g, now)
+}
+
+/// The visual columns of a logical run, one box when the row reads left to right.
+priv fn columns(order: [u64], from: u64, to: u64) -> Vec<(u64, u64)> {
+    if order.len() == 0 { return [(from, to)] }
+    let out: Vec<(u64, u64)> = []
+    for v in 0..order.len() { if order[v] >= from && order[v] < to { out.push((v, v + 1)) } }
+    out
+}
+
+priv fn Pane.paint_backs(mut p: Pane, mut f: Frame, g: Grid) {
+    let s = screen(p.term)
+    let reverse = p.term.modes().reverse_video
+    if reverse {
+        let ink = p.ink(vt.Style.default())
+        if ink.back is .Some(c) { f.fill(Box { x: g.left, y: g.top, w: g.cols.to_f32() * g.w, h: g.rows.to_f32() * g.h }, c) }
+    }
+    let matched = p.crt.phosphor.rgba(0.28)
+    let current = p.crt.phosphor.rgba(0.6)
+    let selected = p.crt.selection_background()
+    for row in 0..g.rows {
+        let abs = s.viewport_abs_row(row)
+        let zoom = zoom_of(s.row_meta(abs).line_size())
+        let order = visual_order(s, abs)
+        let wide = if zoom.x == 2.0 { 2 } else { 1 }
+        let start: u64 = 0
+        let color: Option<Rgba> = .None
+        let style_id: u16 = 0
+        let back: Option<Rgba> = .None
+        let r = row_at(s, abs)
+        for col in 0..g.cols + 1 {
+            let here: Option<Rgba> = .None
+            if col < g.cols {
+                let c = r.cell(s, col)
+                if c.style_id() != 0 || c.tag() is .BgPalette || c.tag() is .BgRgb {
+                    if c.style_id() != style_id || c.style_id() == 0 {
+                        back = p.ink(style_of(s, abs, c)).back
+                        style_id = c.style_id()
+                    }
+                    here = back
+                }
+            }
+            if here != color || col == g.cols {
+                if color is .Some(c) {
+                    for (a, b) in columns(order, start, col) { f.fill(g.box(row, a * wide, b * wide), c) }
+                }
+                start = col
+                color = here
+            }
+        }
+        if p.find.open {
+            for i in 0..p.find.matches.len() {
+                for m in p.find.matches[i] {
+                    if m.row != abs { continue }
+                    let c = if p.find.current == .Some(i) { current } else { matched }
+                    for (a, b) in columns(order, m.from, m.to) { f.fill(g.box(row, a * wide, b * wide), c) }
+                }
+            }
+        }
+        if selected_on(s.selection, abs, g.cols) is .Some((from, to)) {
+            for (a, b) in columns(order, from, to) { f.fill(g.box(row, a * wide, b * wide), selected) }
+        }
+    }
+}
+
+priv fn Pane.paint_text(mut p: Pane, mut f: Frame, g: Grid, row: u64, now: f64) {
+    let s = screen(p.term)
+    let abs = s.viewport_abs_row(row)
+    let end = row_end(s, abs)
+    let zoom = zoom_of(s.row_meta(abs).line_size())
+    let order = visual_order(s, abs)
+    let chosen = selected_on(s.selection, abs, g.cols)
+    let on = blink_on(now, TEXT_BLINK) || !p.focused
+    let pad = p.cell.pad()
+    let y = g.top + row.to_f32() * g.h
+    let last_id: u16 = 0
+    let st = vt.Style.default()
+    let plain = p.ink(st)
+    let ink = plain
+    let r = row_at(s, abs)
+    for col in 0..std.num.max(end, styled_end(s, abs, end)) {
+        let c = r.cell(s, col)
+        if c.width_bits() == vt.WIDE_TAIL { continue }
+        if c.style_id() != last_id {
+            last_id = c.style_id()
+            st = style_of(s, abs, c)
+            ink = if last_id == 0 { plain } else { p.ink(st) }
+        }
+        if st.has_attr(vt.ATTR_HIDDEN) || (st.has_attr(vt.ATTR_BLINK) && !on) { continue }
+        let cells: u64 = if c.width_bits() == vt.WIDE_PRIMARY { 2 } else { 1 }
+        let v = if order.len() > 0 { visual_of(order, col) } else { col }
+        let x = g.left + v.to_f32() * g.w * zoom.x
+        let color = ink.text
+        if chosen is .Some((from, to)) && col >= from && col < to { color = p.crt.selection_text() }
+        let cp = scalar_of(s, abs, c)
+        let look = face_of(st)
+        if cp > 32 && cp != 0x10eeee {
+            if c.tag() is .Codepoint && cp < 127 {
+                f.glyph(p.atlas.ascii_glyph(cp.to_u8(), look), pad, x, y, zoom, color)
+            } else {
+                f.glyph(p.atlas.glyph(cell_text(s, abs, col, c), look, cells), pad, x, y, zoom, color)
+            }
+        }
+        if st.underline() != .None {
+            for i in 0..cells { f.glyph(p.atlas.underline(underline_of(st.underline())), pad, x + i.to_f32() * g.w * zoom.x, y, zoom, ink.line) }
+        }
+        let t = std.f32.max(1.0, p.cell.thickness)
+        let w = cells.to_f32() * g.w * zoom.x
+        if st.has_attr(vt.ATTR_STRIKE) { f.fill(Box { x, y: y + std.f32.round(p.cell.baseline * 0.68), w, h: t }, color) }
+        if st.has_attr(vt.ATTR_OVERLINE) { f.fill(Box { x, y, w, h: t }, color) }
+    }
+}
+
+/// Underlined or struck spaces past the last letter still show their line.
+priv fn styled_end(s: vt.Screen, row: u64, from: u64) -> u64 {
+    let end = s.cols
+    let r = row_at(s, row)
+    while end > from {
+        let c = r.cell(s, end - 1)
+        if c.style_id() != 0 {
+            let st = style_of(s, row, c)
+            if st.underline() != .None || st.has_attr(vt.ATTR_STRIKE) || st.has_attr(vt.ATTR_OVERLINE) { return end }
+        }
+        end -= 1
+    }
+    from
+}
+
+priv fn face_of(st: vt.Style) -> u8 {
+    (if st.has_attr(vt.ATTR_BOLD) { FACE_BOLD } else { 0 }) | (if st.has_attr(vt.ATTR_ITALIC) { FACE_ITALIC } else { 0 })
+}
+
+priv fn visual_of(order: [u64], col: u64) -> u64 {
+    for v in 0..order.len() { if order[v] == col { return v } }
+    col
+}
+
+/// The cluster to draw, brackets mirrored and Arabic joined where the script calls for it.
+priv fn cell_text(s: vt.Screen, row: u64, col: u64, c: vt.Cell) -> str {
+    let b = std.bytes.Bytes.new()
+    push_cell(s, row, c, mut b)
+    let text = b.into_str_lossy()
+    if text.len() > MAX_CLUSTER { text = scalar_text(scalar_of(s, row, c)) }
+    let cp = scalar_of(s, row, c)
+    if cp < 0x600 || cp > 0x8ff { return text }
+    let before = if col > 0 { scalar_of(s, row, cell_at(s, row, col - 1)) } else { 0 }
+    let after = if col + 1 < s.cols { scalar_of(s, row, cell_at(s, row, col + 1)) } else { 0 }
+    joined(text, before, cp, after)
+}
+
+pub fn blink_on(now: f64, half: f64) -> bool { (now / half).to_i64() % 2 == 0 }
+
+// The caret.
+
+@derive(Copy, Eq, Show)
+pub struct Caret { pub row: u64, pub col: u64, pub cells: u64, pub shape: vt.CursorShape, pub blink: bool }
+
+/// Where the caret is in the window, or nothing when it is hidden or scrolled away.
+pub fn Pane.caret(p: Pane) -> Option<Caret> {
+    let s = screen(p.term)
+    let c = s.cursor
+    if !c.visible || !p.term.modes().cursor_visible { return .None }
+    let row = c.row + p.term.viewport_offset()
+    if row >= s.rows { return .None }
+    let col = std.num.min(c.col, s.cols - 1)
+    let abs = s.live_abs_row(c.row)
+    let under = cell_at(s, abs, col)
+    let blink = c.blink && !p.still_caret
+    if under.width_bits() == vt.WIDE_TAIL && col > 0 { return .Some(Caret { row, col: col - 1, cells: 2, shape: c.shape, blink }) }
+    .Some(Caret { row, col, cells: if under.width_bits() == vt.WIDE_PRIMARY { 2 } else { 1 }, shape: c.shape, blink })
+}
+
+pub fn Pane.caret_lit(p: Pane, c: Caret, now: f64) -> bool {
+    !p.focused || !c.blink || ((now - p.caret_since) / CARET_BLINK).to_i64() % 2 == 0
+}
+
+/// The caret's rectangle on the flat picture, in device pixels.
+priv fn Pane.caret_box(p: Pane, g: Grid, c: Caret) -> Box {
+    let s = screen(p.term)
+    let abs = s.viewport_abs_row(c.row)
+    let zoom = zoom_of(s.row_meta(abs).line_size())
+    let order = visual_order(s, abs)
+    let v = if order.len() > 0 { visual_of(order, c.col) } else { c.col }
+    Box { x: g.left + v.to_f32() * g.w * zoom.x, y: g.top + c.row.to_f32() * g.h, w: c.cells.to_f32() * g.w * zoom.x, h: g.h }
+}
+
+/// For an input method's window: the caret on the flat picture, in points.
+pub fn Pane.caret_points(p: Pane) -> Box {
+    let g = p.grid()
+    let c = p.caret() ?? Caret { row: 0, col: 0, cells: 1, shape: .Block, blink: false }
+    let b = p.caret_box(g, c)
+    let shift = p.marked_caret.to_f32() * g.w
+    Box { x: (b.x + shift) / p.scale, y: b.y / p.scale, w: b.w / p.scale, h: b.h / p.scale }
+}
+
+priv fn Pane.paint_caret(mut p: Pane, mut f: Frame, g: Grid, now: f64) {
+    let .Some(c) = p.caret() else { return }
+    if !p.caret_lit(c, now) { return }
+    let b = p.caret_box(g, c)
+    let tint = Rgba.of(p.term.palette.get(.Cursor))
+    let line = std.f32.round(2.0 * p.scale)
+    if c.shape is .Underline {
+        f.fill(Box { y: b.y + b.h - line, h: line, ..b }, tint)
+    } else if c.shape is .Bar {
+        f.fill(Box { w: line, ..b }, tint)
+    } else if !p.focused {
+        f.push(b, tint, RING, std.f32.round(1.5 * p.scale), NOWHERE)
+    } else {
+        f.fill(b, tint)
+        let s = screen(p.term)
+        let abs = s.viewport_abs_row(c.row)
+        let cell = cell_at(s, abs, c.col)
+        let st = style_of(s, abs, cell)
+        if scalar_of(s, abs, cell) > 32 && !st.has_attr(vt.ATTR_HIDDEN) {
+            let zoom = zoom_of(s.row_meta(abs).line_size())
+            f.glyph(p.atlas.glyph(cell_text(s, abs, c.col, cell), face_of(st), c.cells), p.cell.pad(), b.x, b.y, zoom, BLACK)
+        }
+    }
+}
+
+/// Composed text sits over the line, underlined, until it is committed.
+priv fn Pane.paint_marked(mut p: Pane, mut f: Frame, g: Grid) {
+    let .Some(c) = p.caret() else { return }
+    let tint = p.crt.phosphor.rgba(1.0)
+    let col = c.col
+    let at: u64 = 0
+    let caret_at = c.col
+    for cp in p.marked.clone().chars() {
+        let wide: u64 = if ui.tokens.scalar_width(cp) == 2 { 2 } else { 1 }
+        if col + wide > g.cols { break }
+        let b = g.box(c.row, col, col + wide)
+        f.fill(b, BLACK)
+        f.glyph(p.atlas.glyph(scalar_text(cp), 0, wide), p.cell.pad(), b.x, b.y, Zoom {}, tint)
+        for i in 0..wide { f.glyph(p.atlas.underline(.Single), p.cell.pad(), b.x + i.to_f32() * g.w, b.y, Zoom {}, tint) }
+        col += wide
+        at += 1
+        if at <= p.marked_caret { caret_at = col }
+    }
+    let line = std.f32.round(2.0 * p.scale)
+    f.fill(Box { w: line, ..g.box(c.row, std.num.min(caret_at, g.cols - 1), std.num.min(caret_at, g.cols - 1) + 1) }, tint)
+}
+
+/// The link under the pointer, underlined, and its real destination along the bottom.
+priv fn Pane.paint_hover(mut p: Pane, mut f: Frame, g: Grid) {
+    let .Some(link) = p.hover.clone() else { return }
+    let s = screen(p.term)
+    let base = s.viewport_abs_row(0)
+    let tint = p.crt.phosphor.rgba(1.0)
+    for c in link.cells {
+        if c.row < base || c.row >= base + g.rows { continue }
+        for col in c.from..c.to {
+            let b = g.box(c.row - base, col, col + 1)
+            f.glyph(p.atlas.underline(.Dashed), p.cell.pad(), b.x, b.y, Zoom {}, tint)
+        }
+    }
+    let col: u64 = 0
+    for cp in link.target.chars() {
+        let wide: u64 = if ui.tokens.scalar_width(cp) == 2 { 2 } else { 1 }
+        if col + wide > g.cols { break }
+        let b = g.box(g.rows - 1, col, col + wide)
+        f.fill(b, tint)
+        // Characters that would hide or reorder the address are shown for what they are.
+        let shown: u32 = cp
+        if is_control(cp) { shown = 0xfffd }
+        f.glyph(p.atlas.glyph(scalar_text(shown), 0, wide), p.cell.pad(), b.x, b.y, Zoom {}, BLACK)
+        col += wide
+    }
+}
+
+/// How visible the scroll bar is, 0 to 1.
+pub fn Pane.scroll_shown(p: Pane, now: f64) -> f32 {
+    let age = now - p.scrolled_at
+    if age < 0.0 || p.term.scrollback_len() == 0 { return 0.0 }
+    std.f64.clamp((SCROLL_SHOWN - age) / SCROLL_FADE, 0.0, 1.0).to_f32()
+}
+
+/// The bar's track and thumb, in device pixels.
+priv fn Pane.scroll_bar(p: Pane, g: Grid) -> (Box, Box) {
+    let w = std.f32.round(6.0 * p.scale)
+    let track = Box { x: std.f32.round((p.stage.w - INSET_RIGHT * 0.5) * p.scale) - w, y: g.top, w, h: g.rows.to_f32() * g.h }
+    let past = p.term.scrollback_len()
+    let total = (past + g.rows).to_f32()
+    let h = std.f32.max(std.f32.round(20.0 * p.scale), track.h * g.rows.to_f32() / total)
+    let from = (past - std.num.min(past, p.term.viewport_offset())).to_f32()
+    let y = if past == 0 { 0.0 } else { (track.h - h) * from / past.to_f32() }
+    (track, Box { y: track.y + y, h, ..track })
+}
+
+priv fn Pane.paint_scroll_bar(mut p: Pane, mut f: Frame, g: Grid, now: f64) {
+    let a = p.scroll_shown(now)
+    if a <= 0.0 { return }
+    let (track, thumb) = p.scroll_bar(g)
+    f.fill(track, p.crt.phosphor.rgba(0.35).faded(a * 0.35))
+    f.fill(thumb, p.crt.phosphor.rgba(0.7).faded(a))
+}
+
+/// Whether the pointer is on the visible bar.
+pub fn Pane.on_scroll_bar(p: Pane, at: Point, now: f64) -> bool {
+    if p.scroll_shown(now) <= 0.0 { return false }
+    let (track, _) = p.scroll_bar(p.grid())
+    let slack = 4.0 * p.scale
+    let x = at.x * p.scale
+    x >= track.x - slack && x <= track.x + track.w + slack && at.y * p.scale >= track.y && at.y * p.scale <= track.y + track.h
+}
+
+/// Put the middle of the thumb under the pointer.
+pub fn Pane.drag_scroll_bar(mut p: Pane, at: Point, now: f64) {
+    let (track, thumb) = p.scroll_bar(p.grid())
+    let past = p.term.scrollback_len()
+    let room = std.f32.max(1.0, track.h - thumb.h)
+    let t = std.f32.clamp((at.y * p.scale - track.y - thumb.h * 0.5) / room, 0.0, 1.0)
+    let from = std.f32.round(t * past.to_f32()).to_i64()
+    p.scroll(past.to_i64() - from - p.term.viewport_offset().to_i64(), now)
+    p.scrolled_at = now
+}
+
+/// OSC 9;4 along the top edge of the text.
+priv fn Pane.paint_progress(mut p: Pane, mut f: Frame, g: Grid, now: f64) {
+    let .Some(x) = p.progress else { return }
+    let full = g.cols.to_f32() * g.w
+    let strip = Box { x: g.left, y: g.top - std.f32.round(4.0 * p.scale), w: full, h: std.f32.round(2.0 * p.scale) }
+    let tint = match x.state { .Error => 1.0, .Paused => 0.5, _ => 0.85 }
+    let color = p.crt.phosphor.rgba(tint)
+    if p.crt.colour_mode == .PreserveColours {
+        if x.state is .Error { color = Rgba.of(XTERM[9]) }
+        if x.state is .Paused { color = Rgba.of(XTERM[11]) }
+    }
+    f.fill(strip, color.faded(0.3))
+    if x.amount is .Some(n) {
+        f.fill(Box { w: std.f32.round(full * n.to_f32() / 100.0), ..strip }, color)
+        return
+    }
+    // Back and forth, easing at the ends.
+    let t = std.f64.rem_euclid(now - x.since, 2.4) / 1.2
+    let u = (if t > 1.0 { 2.0 - t } else { t }).to_f32()
+    let w = full * 0.25
+    f.fill(Box { x: strip.x + (full - w) * u * u * (3.0 - 2.0 * u), w, ..strip }, color)
+}
+
+/// Whether anything on the screen moves by itself, and so needs drawing without new output.
+pub fn Pane.lively(p: Pane, now: f64) -> bool {
+    p.flashing(now) || p.scroll_shown(now) > 0.0 || (p.progress is .Some(x) && x.amount.is_none())
+}
+
+pub fn Pane.has_blinking_text(p: Pane) -> bool {
+    let s = screen(p.term)
+    for row in 0..s.rows {
+        let abs = s.viewport_abs_row(row)
+        if !(s.row_meta(abs).flags & vt.ROW_STYLED != 0) { continue }
+        let last: u16 = 0
+        for col in 0..s.cols {
+            let c = cell_at(s, abs, col)
+            if c.style_id() != last {
+                last = c.style_id()
+                if last != 0 && style_of(s, abs, c).has_attr(vt.ATTR_BLINK) { return true }
+            }
+        }
+    }
+    false
+}
+
+// Images: kitty graphics, sixel and iTerm2 all end up in the emulator's one store.
+
+priv fn Pane.stored(p: Pane, id: u32) -> Option<u64> { p.term.sink.kitty.get_image(id) }
+
+/// Where a placement's top left cell is, counted from the window's first row.
+priv fn Pane.anchor(p: Pane, all: [vt.KittyPlacement], a: vt.KittyPlacementAnchor, depth: u64) -> Option<(i64, i64)> {
+    match a {
+        .Absolute { abs_row, col, .. } => {
+            let s = screen(p.term)
+            let live = if p.term.is_alt_screen() { abs_row } else {
+                if abs_row < s.evicted_rows { return .None }
+                abs_row - s.evicted_rows
+            }
+            .Some((live.to_i64() - s.viewport_abs_row(0).to_i64(), col.to_i64()))
+        },
+        .Virtual => .None,
+        .Relative { parent_image_id, parent_placement_id, offset_col, offset_row } => {
+            if depth > 8 { return .None }
+            for q in all {
+                if q.image_id == parent_image_id && (parent_placement_id == 0 || q.placement_id == parent_placement_id) {
+                    let .Some((r, c)) = p.anchor(all, q.anchor, depth + 1) else { return .None }
+                    return .Some((r + offset_row.to_i64(), c + offset_col.to_i64()))
+                }
+            }
+            .None
+        },
+    }
+}
+
+priv fn Pane.paint_images(mut p: Pane, mut f: Frame, g: Grid, above: bool) {
+    if p.term.kitty_image_count() == 0 { return }
+    let all = p.term.kitty_placements_sorted(p.term.is_alt_screen())
+    for q in all {
+        if (q.z_index >= 0) != above { continue }
+        let .Some((row, col)) = p.anchor(all, q.anchor, 0) else { continue }
+        let w = if q.req_cols > 0 { q.req_cols.to_f32() * g.w } else if q.req_rows > 0 {
+            q.req_rows.to_f32() * g.h * q.src_w.to_f32() / std.f32.max(1.0, q.src_h.to_f32())
+        } else { q.src_w.to_f32() }
+        let h = if q.req_rows > 0 { q.req_rows.to_f32() * g.h } else if q.req_cols > 0 {
+            q.req_cols.to_f32() * g.w * q.src_h.to_f32() / std.f32.max(1.0, q.src_w.to_f32())
+        } else { q.src_h.to_f32() }
+        let b = Box { x: g.left + col.to_f32() * g.w + q.cell_x_off.to_f32(), y: g.top + row.to_f32() * g.h + q.cell_y_off.to_f32(), w, h }
+        let src = Box { x: q.src_x.to_f32(), y: q.src_y.to_f32(), w: q.src_w.to_f32(), h: q.src_h.to_f32() }
+        p.paint_image(mut f, g, q.image_id, b, src)
+    }
+    if !above { return }
+    for r in p.term.kitty_viewport_placeholders() {
+        let .Some(at) = p.stored(r.image_id) else { continue }
+        let (iw, ih) = (p.term.sink.kitty.images[at].width.to_f32(), p.term.sink.kitty.images[at].height.to_f32())
+        let (cols, rows) = virtual_size(all, r.image_id, r.placement_id, r)
+        let b = Box { x: g.left + r.col.to_f32() * g.w, y: g.top + r.row.to_f32() * g.h, w: r.width_cols.to_f32() * g.w, h: r.height_rows.to_f32() * g.h }
+        let src = Box {
+            x: iw * r.src_col.to_f32() / cols, y: ih * r.src_row.to_f32() / rows
+            w: iw * r.width_cols.to_f32() / cols, h: ih * r.height_rows.to_f32() / rows
+        }
+        p.paint_image(mut f, g, r.image_id, b, src)
+    }
+}
+
+priv fn virtual_size(all: [vt.KittyPlacement], image: u32, placement: u32, r: vt.KittyVirtualRun) -> (f32, f32) {
+    for q in all {
+        if q.anchor is .Virtual && q.image_id == image && (placement == 0 || q.placement_id == placement) && q.cols > 0 && q.rows > 0 {
+            return (q.cols.to_f32(), q.rows.to_f32())
+        }
+    }
+    ((r.src_col + r.width_cols).to_f32(), (r.src_row + r.height_rows).to_f32())
+}
+
+/// One image rectangle, cut to the text area so a scrolled image never covers the glass.
+priv fn Pane.paint_image(mut p: Pane, mut f: Frame, g: Grid, id: u32, b: Box, src: Box) {
+    let .Some(at) = p.stored(id) else { return }
+    let x0 = std.f32.max(b.x, g.left)
+    let y0 = std.f32.max(b.y, g.top)
+    let x1 = std.f32.min(b.x + b.w, g.left + g.cols.to_f32() * g.w)
+    let y1 = std.f32.min(b.y + b.h, g.top + g.rows.to_f32() * g.h)
+    if x1 <= x0 || y1 <= y0 || b.w <= 0.0 || b.h <= 0.0 { return }
+    let pic = Picture { image: id, version: p.term.sink.kitty.images[at].root_gen }
+    let index = f.pictures.len()
+    for i in 0..f.pictures.len() { if f.pictures[i] == pic { index = i } }
+    if index == f.pictures.len() { f.pictures.push(pic) }
+    let sx = src.w / b.w
+    let sy = src.h / b.h
+    let u = Box { x: src.x + (x0 - b.x) * sx, y: src.y + (y0 - b.y) * sy, w: (x1 - x0) * sx, h: (y1 - y0) * sy }
+    f.push(Box { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, Rgba { r: 1.0, g: 1.0, b: 1.0 }, IMAGE, index.to_f32(), u)
+}

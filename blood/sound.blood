@@ -1,0 +1,279 @@
+/// Terminal sounds: what is switched on, the waveforms themselves, and the rules for
+/// when each may play. The host only plays the buffers it is handed.
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub enum Sound { Boot, Bell, KeyClick, Flyback, Hum }
+
+pub const SOUNDS: [Sound; 5] = [.Boot, .Bell, .KeyClick, .Flyback, .Hum]
+pub const SAMPLE_RATE: u64 = 48_000
+
+pub fn Sound.index(s: Sound) -> u64 {
+    match s { .Boot => 0, .Bell => 1, .KeyClick => 2, .Flyback => 3, .Hum => 4 }
+}
+
+pub fn Sound.id(s: Sound) -> str {
+    match s { .Boot => "boot", .Bell => "bell", .KeyClick => "keyClick", .Flyback => "flyback", .Hum => "hum" }
+}
+
+pub fn Sound.title(s: Sound) -> str {
+    match s {
+        .Boot => "Boot tone",
+        .Bell => "Terminal bell (BEL)",
+        .KeyClick => "Key clicks",
+        .Flyback => "CRT flyback whine",
+        .Hum => "System hum",
+    }
+}
+
+/// Ambient sounds loop for as long as the tube is on and Drum is in front.
+pub fn Sound.ambient(s: Sound) -> bool { s == .Flyback || s == .Hum }
+
+/// Fast typing overlaps clicks; everything else restarts its one voice.
+pub fn Sound.voices(s: Sound) -> u64 { if s == .KeyClick { 4 } else { 1 } }
+
+pub fn Sound.parse(id: str) -> Option<Sound> {
+    for s in SOUNDS { if s.id() == id { return .Some(s) } }
+    .None
+}
+
+@derive(Copy, Eq, Show)
+pub struct SoundOption {
+    pub enabled: bool = false
+    pub volume: f64 = 0.3
+}
+
+/// Separate from the picture: turning the tube effect off does not mute the terminal.
+@derive(Copy, Eq, Show)
+pub struct Sounds {
+    pub options: [SoundOption; 5]
+    pub mains: u64
+    pub flyback: u64
+}
+
+pub fn Sounds.new() -> Sounds {
+    Sounds {
+        options: [
+            SoundOption {}, SoundOption {}, SoundOption { volume: 0.25 }, SoundOption { volume: 0.1 },
+            SoundOption { volume: 0.2 },
+        ]
+        mains: 60
+        flyback: 15_734
+    }
+}
+
+pub fn Sounds.option(s: Sounds, which: Sound) -> SoundOption { s.options[which.index()] }
+
+pub fn Sounds.gain(s: Sounds, which: Sound) -> f64 { volume_of(s.option(which).volume) }
+
+pub fn Sounds.audible(s: Sounds, which: Sound) -> bool { s.option(which).enabled && s.gain(which) > 0.0 }
+
+/// Which rendering of a sound a player holds: the tones with a choice of pitch have several.
+pub fn Sounds.variant(s: Sounds, which: Sound) -> str {
+    match which {
+        .Flyback => "flyback-${s.flyback}",
+        .Hum => "hum-${s.mains}",
+        _ => which.id(),
+    }
+}
+
+priv fn volume_of(x: f64) -> f64 { if std.f64.is_finite(x) { std.f64.clamp(x, 0.0, 1.0) } else { 0.0 } }
+
+/// Each field stands alone: a missing, damaged or unknown one keeps its default and never resets
+/// the other sounds.
+pub fn Sounds.restore(bytes: [u8]) -> Sounds {
+    let out = Sounds.new()
+    let .Some(v) = object(bytes) else { return out }
+    for s in SOUNDS {
+        let .Some(o) = v.get_view(s.id()) else { continue }
+        let old = out.option(s)
+        let volume = match o.get_view("volume") { .Some(raw) => raw.as_f64() ?? old.volume, .None => old.volume }
+        out.options[s.index()] = SoundOption { enabled: flag(o, "enabled") ?? old.enabled, volume: volume_of(volume) }
+    }
+    if v.get_view("mains") is .Some(m) && m.as_u64() is .Some(hz) && (hz == 50 || hz == 60) { out.mains = hz }
+    if v.get_view("flybackPitch") is .Some(p) && p.as_u64() is .Some(hz) && (hz == 15_625 || hz == 15_734) { out.flyback = hz }
+    out
+}
+
+pub fn Sounds.save(s: Sounds) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    for which in SOUNDS {
+        let o = s.option(which)
+        w.key(which.id())
+        w.begin_object()
+        w.field_bool("enabled", o.enabled)
+        w.field_f64("volume", o.volume)
+        w.end_object()
+    }
+    w.field_u64("mains", s.mains)
+    w.field_u64("flybackPitch", s.flyback)
+    w.end_object()
+    w.finish()
+}
+
+// Waveforms. Restrained approximations, not recordings or circuit emulation.
+
+priv const TAU: f64 = 6.283185307179586
+
+pub fn Sound.sample_count(s: Sound) -> u64 {
+    match s { .Boot => 6_000, .Bell => 12_000, .KeyClick => 144, .Flyback | .Hum => SAMPLE_RATE }
+}
+
+/// One sample. Ambient buffers are exactly a second long and hold whole cycles, so they loop
+/// without a seam.
+pub fn Sounds.sample(set: Sounds, which: Sound, i: u64) -> f64 {
+    let t = i.to_f64() / SAMPLE_RATE.to_f64()
+    let left = (which.sample_count() - 1 - i).to_f64()
+    match which {
+        .Boot | .Bell => {
+            // A pulse built from four odd harmonics, which avoids a harsh aliased square wave.
+            let a = TAU * 785.0 * t
+            let pulse = std.f64.sin(a) + std.f64.sin(3.0 * a) / 3.0 + std.f64.sin(5.0 * a) / 5.0 + std.f64.sin(7.0 * a) / 7.0
+            0.24 * pulse * std.f64.min(1.0, std.f64.min(t / 0.002, left / 96.0))
+        },
+        .KeyClick => {
+            // A short bipolar impulse, damped hard enough to have no pitch.
+            let x = t / 0.00025
+            0.45 * x * (2.0 - x) * std.f64.exp(-x) * (left / (which.sample_count() - 1).to_f64())
+        },
+        .Flyback => 0.025 * std.f64.sin(TAU * set.flyback.to_f64() * t),
+        .Hum => {
+            let a = TAU * set.mains.to_f64() * t
+            0.1 * (std.f64.sin(a) + 0.35 * std.f64.sin(2.0 * a) + 0.15 * std.f64.sin(3.0 * a))
+        },
+    }
+}
+
+priv fn le(mut b: std.bytes.Bytes, value: u64, count: u64) {
+    for i in 0..count { b.push_byte(((value >> (8 * i)) & 0xff).to_u8()) }
+}
+
+/// 48 kHz, 16-bit, mono.
+pub fn Sounds.wav(set: Sounds, which: Sound) -> std.bytes.Bytes {
+    let n = which.sample_count()
+    let b = std.bytes.Bytes.with_capacity(44 + n * 2)
+    b.push_str("RIFF")
+    le(mut b, 36 + n * 2, 4)
+    b.push_str("WAVEfmt ")
+    le(mut b, 16, 4)
+    le(mut b, 1, 2)
+    le(mut b, 1, 2)
+    le(mut b, SAMPLE_RATE, 4)
+    le(mut b, SAMPLE_RATE * 2, 4)
+    le(mut b, 2, 2)
+    le(mut b, 16, 2)
+    b.push_str("data")
+    le(mut b, n * 2, 4)
+    for i in 0..n {
+        let v = std.f64.round(set.sample(which, i) * 32_767.0).to_i64()
+        le(mut b, (if v < 0 { v + 65_536 } else { v }).to_u64(), 2)
+    }
+    b
+}
+
+// Playback rules. No audio API and no clock in here, so every rule is testable.
+
+@derive(Copy, Eq, Show)
+pub enum Cue {
+    /// Load or reload the buffer; the host skips it when the variant is already loaded.
+    Prepare(Sound)
+    Volume(Sound)
+    Play(Sound)
+    Loop(Sound)
+    Stop(Sound)
+    StopAll
+    Preview(Sound)
+    StopPreview
+}
+
+pub struct Audio {
+    pub settings: Sounds
+    pub powered: bool = false
+    pub active: bool = false
+    pub previewing: Option<Sound> = .None
+    pub error: str = ""
+    priv boot_waiting: bool = false
+    priv preview_until: f64 = 0.0
+}
+
+pub fn Audio.new(settings: Sounds) -> Audio { Audio { settings } }
+
+pub fn Audio.configure(mut a: Audio, settings: Sounds, mut out: Vec<Cue>) {
+    a.settings = settings
+    a.error = ""
+    a.stop_preview(mut out)
+    a.reconcile(mut out)
+}
+
+pub fn Audio.set_active(mut a: Audio, active: bool, mut out: Vec<Cue>) {
+    if a.active == active { return }
+    a.active = active
+    if !active { a.stop_preview(mut out) }
+    a.reconcile(mut out)
+}
+
+/// The boot tone belongs to switching on; coming back to the front doesn't replay it.
+pub fn Audio.set_powered(mut a: Audio, powered: bool, mut out: Vec<Cue>) {
+    if a.powered == powered { return }
+    a.powered = powered
+    a.boot_waiting = powered && a.settings.option(.Boot).enabled
+    if !powered { a.stop_preview(mut out) }
+    a.reconcile(mut out)
+}
+
+pub fn Audio.play(mut a: Audio, which: Sound, mut out: Vec<Cue>) {
+    if a.powered && a.active && a.settings.audible(which) { out.push(.Play(which)) }
+}
+
+priv fn Audio.reconcile(mut a: Audio, mut out: Vec<Cue>) {
+    if !a.powered || !a.active {
+        out.push(.StopAll)
+        return
+    }
+    for s in SOUNDS {
+        if !a.settings.audible(s) {
+            out.push(.Stop(s))
+            continue
+        }
+        out.push(.Prepare(s))
+        out.push(.Volume(s))
+        if s.ambient() { out.push(.Loop(s)) }
+    }
+    if a.boot_waiting {
+        a.boot_waiting = false
+        a.play(.Boot, mut out)
+    }
+}
+
+/// A preview neither switches a sound on nor leaves a loop running. At volume zero there is none.
+pub fn Audio.preview(mut a: Audio, which: Sound, now: f64, mut out: Vec<Cue>) {
+    if !a.active || a.settings.gain(which) == 0.0 { return }
+    a.stop_preview(mut out)
+    a.error = ""
+    a.previewing = .Some(which)
+    a.preview_until = now + (if which.ambient() { 1.1 } else { 0.35 })
+    out.push(.Preview(which))
+}
+
+pub fn Audio.stop_preview(mut a: Audio, mut out: Vec<Cue>) {
+    if a.previewing.is_none() { return }
+    a.previewing = .None
+    out.push(.StopPreview)
+}
+
+/// When the running preview must be over even if the host never says it finished.
+pub fn Audio.preview_deadline(a: Audio) -> Option<f64> {
+    if a.previewing.is_some() { .Some(a.preview_until) } else { .None }
+}
+
+pub fn Audio.failed(mut a: Audio, what: str, mut out: Vec<Cue>) {
+    if what == "preview" {
+        a.stop_preview(mut out)
+        a.error = "Could not play the sound preview. Try again."
+    } else if Sound.parse(what) is .Some(s) {
+        a.error = "Could not prepare ${s.title().lower()}. Try turning it off and on again."
+    } else {
+        a.error = "Audio playback is unavailable. Try turning the sound off and on again."
+    }
+}

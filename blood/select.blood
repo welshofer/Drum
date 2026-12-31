@@ -1,0 +1,144 @@
+/// Selecting with the mouse: by character, by word or bracketed expression, and by line, in
+/// both directions, past the edges of the window.
+namespace drum
+
+@derive(Copy, Eq, Show)
+pub enum Grain { Char, Word, Line }
+
+/// `first` and `last` are cells, both included. Rows count from the start of the session, so a
+/// selection in progress survives output that pushes old rows out.
+@derive(Copy, Eq, Show)
+pub struct Seed { pub grain: Grain, pub first: Spot, pub last: Spot }
+
+/// Where the pointer is: the cell under it, and whether it is past that cell's middle.
+@derive(Copy, Eq, Show)
+pub struct Aim { pub at: Spot, pub past: bool }
+
+pub struct Selecting {
+    pub seed: Option<Seed> = .None
+    /// A press that has not moved yet selects nothing.
+    pub press: Option<Aim> = .None
+}
+
+priv fn letter_like(cp: u32) -> bool { cp >= 0x80 || (cp < 0x80 && std.text.is_ascii_alnum(cp.to_u8())) }
+
+/// Names and paths hold together: letters, digits, and the punctuation inside file names.
+priv fn word_like(cp: u32) -> bool { letter_like(cp) || cp == 0x2e || cp == 0x5f || cp == 0x2d }
+
+priv fn shown(s: vt.Screen, at: Spot) -> u32 {
+    let c = cell_at(s, at.row, at.col)
+    if c.width_bits() == vt.WIDE_TAIL && at.col > 0 { return scalar_of(s, at.row, cell_at(s, at.row, at.col - 1)) }
+    let cp = scalar_of(s, at.row, c)
+    if cp == 0 { 32 } else { cp }
+}
+
+priv fn next(s: vt.Screen, at: Spot) -> Option<Spot> {
+    if at.col + 1 < s.cols { return .Some(Spot { row: at.row, col: at.col + 1 }) }
+    if at.row + 1 < s.pages.total_rows { .Some(Spot { row: at.row + 1, col: 0 }) } else { .None }
+}
+
+priv fn prev(s: vt.Screen, at: Spot) -> Option<Spot> {
+    if at.col > 0 { return .Some(Spot { row: at.row, col: at.col - 1 }) }
+    if at.row > 0 { .Some(Spot { row: at.row - 1, col: s.cols - 1 }) } else { .None }
+}
+
+/// Step along a word, which may continue across a soft wrap but not a line's end.
+priv fn grow(s: vt.Screen, from: Spot, forward: bool, kind: u8) -> Spot {
+    let at = from
+    while true {
+        let step = if forward { next(s, at) } else { prev(s, at) }
+        let .Some(to) = step else { return at }
+        if to.row != at.row && !wrapped(s, std.num.min(to.row, at.row)) { return at }
+        let cp = shown(s, to)
+        let ok = if kind == 0 { cp == 32 } else { word_like(cp) }
+        if !ok { return at }
+        at = to
+    }
+    at
+}
+
+priv const OPENING: [u8; 3] = ['(', '[', '{']
+priv const CLOSING: [u8; 3] = [')', ']', '}']
+
+priv fn bracket(cp: u32, set: [u8]) -> Option<u64> {
+    for i in 0..set.len() { if cp == set[i].to_u32() { return .Some(i) } }
+    .None
+}
+
+/// The matching bracket, nesting respected, or nothing within reach.
+priv fn partner(s: vt.Screen, from: Spot, forward: bool) -> Option<Spot> {
+    let wait: Vec<u64> = []
+    let at = from
+    for _ in 0..200_000 {
+        let cp = shown(s, at)
+        if bracket(cp, if forward { OPENING } else { CLOSING }) is .Some(kind) {
+            wait.push(kind)
+        } else if bracket(cp, if forward { CLOSING } else { OPENING }) is .Some(kind) && wait.len() > 0 && wait[wait.len() - 1] == kind {
+            wait.truncate(wait.len() - 1)
+            if wait.is_empty() { return .Some(at) }
+        }
+        let step = if forward { next(s, at) } else { prev(s, at) }
+        let .Some(to) = step else { return .None }
+        at = to
+    }
+    .None
+}
+
+/// What a double click at `at` picks: a word, a run of spaces, or a whole bracketed expression.
+pub fn word_at(s: vt.Screen, at: Spot) -> (Spot, Spot) {
+    let cp = shown(s, at)
+    if cp == 32 { return (grow(s, at, false, 0), grow(s, at, true, 0)) }
+    if letter_like(cp) { return (grow(s, at, false, 1), grow(s, at, true, 1)) }
+    if bracket(cp, OPENING).is_some() { return (at, partner(s, at, true) ?? at) }
+    if bracket(cp, CLOSING).is_some() { return (partner(s, at, false) ?? at, at) }
+    (at, at)
+}
+
+pub fn line_at(s: vt.Screen, row: u64) -> (Spot, Spot) {
+    let (from, to) = line_rows(s, row)
+    (Spot { row: from, col: 0 }, Spot { row: to, col: s.cols - 1 })
+}
+
+/// The seed a click of this count plants. A single click plants nothing until it moves.
+pub fn seed_for(s: vt.Screen, at: Spot, clicks: u64) -> Option<Seed> {
+    if clicks < 2 { return .None }
+    let (first, last) = if clicks == 2 { word_at(s, at) } else { line_at(s, at.row) }
+    .Some(Seed { grain: if clicks == 2 { .Word } else { .Line }, first, last })
+}
+
+/// The cells between a press and the pointer. The boundary is the nearest gap between
+/// characters, so the last one can be reached and a jitter selects nothing.
+pub fn char_range(s: vt.Screen, a: Aim, b: Aim) -> Option<(Spot, Spot)> {
+    let (first, last) = if a.at.before(b.at) || (a.at == b.at && !a.past) { (a, b) } else { (b, a) }
+    let from = if first.past { next(s, first.at) ?? first.at } else { first.at }
+    let to = if last.past { last.at } else { prev(s, last.at) ?? last.at }
+    if to.before(from) { return .None }
+    .Some((from, to))
+}
+
+/// Grow a seed towards the pointer, whole words or lines at a time, never losing the seed.
+pub fn extend(s: vt.Screen, seed: Seed, to: Spot) -> (Spot, Spot) {
+    let (first, last) = match seed.grain {
+        .Char => (to, to),
+        .Word => word_at(s, to),
+        .Line => line_at(s, to.row),
+    }
+    (if first.before(seed.first) { first } else { seed.first }, if seed.last.before(last) { last } else { seed.last })
+}
+
+pub fn selection_of(first: Spot, last: Spot) -> vt.Selection {
+    vt.Selection { anchor: vt.AbsPoint.new(first.row, first.col), focus: vt.AbsPoint.new(last.row, last.col), kind: .Char }
+}
+
+/// The selected columns of one row, half open.
+pub fn selected_on(sel: Option<vt.Selection>, row: u64, cols: u64) -> Option<(u64, u64)> {
+    let .Some(x) = sel else { return .None }
+    let (a, b) = x.ordered()
+    if row < a.abs_row || row > b.abs_row { return .None }
+    .Some((if row == a.abs_row { a.col } else { 0 }, if row == b.abs_row { std.num.min(b.col + 1, cols) } else { cols }))
+}
+
+/// Rows per tick while the pointer is held past an edge: faster the further it goes.
+pub fn edge_speed(rows_past: u64, page: u64) -> u64 {
+    if rows_past > 9 { std.num.max(page, 20) } else if rows_past > 5 { 10 } else if rows_past > 1 { 3 } else { 1 }
+}

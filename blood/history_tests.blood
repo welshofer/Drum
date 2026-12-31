@@ -1,0 +1,138 @@
+namespace drum
+
+priv fn wide_pane(w: f32, text: str) -> Pane {
+    let p = Pane.new(Crt { enabled: false })
+    let _ = p.arrange(Size { w: w * 10.0 + 56.0, h: 140.0 }, 1.0, Cell { w: 10, h: 20 })
+    p.feed(std.bytes.of_str(text), 0.0)
+    p
+}
+
+priv fn numbers(from: u64, to: u64) -> str {
+    let out = ""
+    for i in from..to { out.push("line $i\r\n") }
+    out
+}
+
+priv fn row(p: Pane, abs: u64) -> str {
+    let l = Line.new()
+    l.add(screen(p.term), abs, 0, row_end(screen(p.term), abs))
+    l.str()
+}
+
+test "the history holds the lines asked for, at any width" {
+    for w in [20.0f32, 80.0, 300.0, 700.0] {
+        let p = wide_pane(w, "")
+        for lines in HISTORIES {
+            p.keep_lines(lines)
+            p.feed(numbers(0, lines + 700), 0.0)
+            assert p.term.scrollback_len() == lines
+            assert row(p, lines) == "line ${lines + 696}" && row(p, 0) == "line 696"
+        }
+    }
+}
+
+test "a longer history keeps what is there and a shorter one drops the oldest" {
+    let p = wide_pane(40.0, numbers(0, 700))
+    assert p.term.scrollback_len() == 500
+    p.keep_lines(10_000)
+    p.feed(numbers(700, 6_000), 0.0)
+    assert p.term.scrollback_len() > 5_500 && row(p, 0) == "line 196"
+    p.pick(.Some((Spot { row: 0, col: 0 }, Spot { row: 0, col: 3 })))
+    p.keep_lines(500)
+    assert p.term.scrollback_len() == 500 && row(p, 0) == "line 5496" && p.picked().is_none()
+    p.feed("tail", 0.0)
+    assert row(p, 504) == "tail"
+}
+
+test "the limit survives a new width and a full reset" {
+    let p = wide_pane(40.0, numbers(0, 900))
+    let _ = p.arrange(Size { w: 256.0, h: 340.0 }, 1.0, Cell { w: 10, h: 20 })
+    p.feed(numbers(900, 2_000), 0.0)
+    assert p.term.scrollback_len() == 500 && p.history_is_limited()
+    p.feed("\u{1B}c${numbers(0, 900)}", 0.0)
+    assert p.term.scrollback_len() == 500
+}
+
+test "clearing keeps the line being typed and tells nobody" {
+    let p = wide_pane(20.0, "${numbers(0, 30)}$$ typed so far")
+    p.outbox.clear()
+    p.clear_to_start()
+    assert p.outbox.len() == 0 && p.term.scrollback_len() == 0
+    assert row(p, 0) == "$$ typed so far" && row(p, 1) == ""
+    assert (p.term.cursor().row, p.term.cursor().col) == (0, 14)
+    p.feed("!\r\nnext", 0.0)
+    assert row(p, 0) == "$$ typed so far!" && row(p, 1) == "next"
+}
+
+test "clearing keeps a wrapped line whole, also where it began in the history" {
+    let p = wide_pane(20.0, "${numbers(0, 3)}${"abcdefghij".repeat(5)}")
+    p.clear_to_start()
+    assert row(p, 0) == "abcdefghijabcdefghij" && row(p, 2) == "abcdefghij" && p.term.cursor().row == 2
+    let long = wide_pane(20.0, "${numbers(0, 9)}${"abcdefghij".repeat(20)}")
+    long.clear_to_start()
+    assert long.term.total_rows() == 10 && row(long, 0) == "abcdefghijabcdefghij" && row(long, 9) == "abcdefghijabcdefghij"
+    let vim = wide_pane(20.0, "${numbers(0, 9)}\u{1B}[?1049hfull")
+    vim.clear_to_start()
+    vim.feed("\u{1B}[?1049l", 0.0)
+    assert vim.term.scrollback_len() > 0
+}
+
+test "clearing moves the cursor a program has saved, and leaves its margins" {
+    let p = wide_pane(20.0, "${numbers(0, 4)}ab\u{1B}7cd")
+    p.clear_to_start()
+    p.feed("\u{1B}8X", 0.0)
+    assert row(p, 0) == "abXd"
+}
+
+test "a reset ends what a program left behind and keeps the text" {
+    let p = wide_pane(20.0, "hello\r\n$$ \u{1B}[?1000;1006;2004;1h\u{1B}=\u{1B}[?25l\u{1B}(0\u{1B}[31;7m\u{1B}[2;4r\u{1B}[4h\u{1B}[>5u\u{1B}]10;#ff0000\u{07}\u{1B}]2;gone\u{07}\u{1B}[2;3H\u{1B}[6")
+    p.outbox.clear()
+    p.reset()
+    let m = p.term.modes()
+    assert m.mouse_tracking == .None && !m.app_cursor && !m.app_keypad && !m.insert_mode && m.cursor_visible && p.term.kitty_flags().is_empty()
+    assert m.bracketed_paste && p.outbox.len() == 0 && p.notices[p.notices.len() - 1] == .Title("")
+    assert (p.term.cursor().row, p.term.cursor().col) == (1, 2)
+    assert Rgba.of(p.term.palette.get(.Foreground)) == Rgba.of(p.term.palette.base_fg)
+    p.feed("qx", 0.0)
+    assert row(p, 0) == "hello" && row(p, 1) == "$$ qx"
+}
+
+test "a reset inside a full-screen program goes on below the text" {
+    let p = wide_pane(20.0, "one\r\ntwo\r\n\u{1B}[H\u{1B}[?1049h\u{1B}[3;3Hmess")
+    p.reset()
+    assert !p.term.is_alt_screen()
+    p.feed("next", 0.0)
+    assert row(p, 0) == "one" && row(p, 1) == "two" && row(p, 2) == "next"
+}
+
+test "titles put aside come back" {
+    let p = wide_pane(20.0, "\u{1B}]2;zsh\u{07}\u{1B}[22;0;0t\u{1B}]2;vim\u{07}\u{1B}[23;0;0t")
+    assert p.notices[p.notices.len() - 1] == .Title("zsh") && p.titles.is_empty()
+}
+
+test "a paste loses the characters that would act as keys" {
+    let p = wide_pane(20.0, "")
+    p.outbox.clear()
+    p.paste("a\tb\r\nc\n\u{03}d\u{1B}[201~e\u{9B}f\u{7F}é")
+    assert (p.outbox.to_str() ?? "") == "a\tb\rc\rd[201~efé"
+    p.feed("\u{1B}[?2004h", 0.0)
+    p.outbox.clear()
+    p.paste("")
+    p.paste("x\ny")
+    assert (p.outbox.to_str() ?? "") == "\u{1B}[200~\u{1B}[201~\u{1B}[200~x\ny\u{1B}[201~"
+    p.feed("\u{1B}[?2004l\u{1B}[>31u", 0.0)
+    p.outbox.clear()
+    p.paste("hi")
+    assert (p.outbox.to_str() ?? "") == "hi"
+}
+
+test "programs hear about the focus once, and the truth when they ask" {
+    let p = wide_pane(20.0, "")
+    p.focus(true, 0.0)
+    p.outbox.clear()
+    p.feed("\u{1B}[?1004h", 0.0)
+    p.focus(true, 0.0)
+    p.focus(false, 0.0)
+    p.focus(false, 0.0)
+    assert (p.outbox.to_str() ?? "") == "\u{1B}[I\u{1B}[O"
+}

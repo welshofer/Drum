@@ -1,0 +1,182 @@
+/// Reading the screen: cells by absolute row, whole lines with their soft wraps joined, and
+/// the way back from a byte of text to the cell it came from.
+namespace drum
+
+/// A wrapped line longer than this is read in part. Nobody clicks a 40,000 character word.
+pub const MAX_JOINED: u64 = 64
+
+@derive(Copy, Eq, Show)
+pub struct Spot { pub row: u64, pub col: u64 }
+
+pub fn Spot.before(a: Spot, b: Spot) -> bool { a.row < b.row || (a.row == b.row && a.col < b.col) }
+
+pub fn screen(t: vt.Terminal) -> view vt.Screen from { t } {
+    match t.modes.screen { .Primary => t.primary, .Alternate => t.alt }
+}
+
+pub fn scalar_text(cp: u32) -> str {
+    let b = std.bytes.Bytes.new()
+    let _ = b.push_scalar(cp)
+    b.into_str_lossy()
+}
+
+/// Where a row's cells are, for reading many of them: finding the row is most of the work.
+@derive(Copy)
+pub struct RowAt { priv page: u64, priv offset: u64, priv cols: u64 }
+
+pub fn row_at(s: vt.Screen, row: u64) -> RowAt {
+    if row >= s.pages.total_rows { return RowAt { page: 0, offset: 0, cols: 0 } }
+    let at = s.pages.locate(row)
+    RowAt { page: at.page_id.to_u64(), offset: at.cell_off, cols: s.cols }
+}
+
+pub fn RowAt.cell(r: RowAt, s: vt.Screen, col: u64) -> vt.Cell {
+    if col >= r.cols { return vt.Cell.empty() }
+    vt.Cell.from_raw(std.buf.get<u64>(s.pages.pages[r.page].cells, r.offset + col))
+}
+
+pub fn cell_at(s: vt.Screen, row: u64, col: u64) -> vt.Cell { row_at(s, row).cell(s, col) }
+
+pub fn style_of(s: vt.Screen, row: u64, c: vt.Cell) -> vt.Style {
+    let at = s.pages.locate(row)
+    vt.resolve_cell_style(c, s.pages.pages[at.page_id.to_u64()].styles.get(c.style_id()))
+}
+
+/// The cell's first scalar; 0 when nothing was written there.
+pub fn scalar_of(s: vt.Screen, row: u64, c: vt.Cell) -> u32 {
+    match c.tag() {
+        .Codepoint => c.codepoint(),
+        .Grapheme => {
+            let g = cluster(s, row, c)
+            if g.len() > 0 { g[0] } else { 0 }
+        },
+        _ => 0,
+    }
+}
+
+priv fn cluster(s: vt.Screen, row: u64, c: vt.Cell) -> [u32] {
+    let at = s.pages.locate(row)
+    s.pages.pages[at.page_id.to_u64()].graphemes.get(c.grapheme_index())
+}
+
+/// Everything in the cell: one scalar, or a base with its marks.
+pub fn push_cell(s: vt.Screen, row: u64, c: vt.Cell, mut out: std.bytes.Bytes) {
+    match c.tag() {
+        .Codepoint => { let _ = out.push_scalar(if c.codepoint() == 0 { 32 } else { c.codepoint() }) },
+        .Grapheme => for cp in cluster(s, row, c) { let _ = out.push_scalar(cp) },
+        _ => out.push_byte(0x20),
+    }
+}
+
+/// One past the last column that holds something other than blank space.
+pub fn row_end(s: vt.Screen, row: u64) -> u64 {
+    let end = s.cols
+    let r = row_at(s, row)
+    while end > 0 {
+        let c = r.cell(s, end - 1)
+        if c.width_bits() == vt.WIDE_TAIL { return end }
+        let cp = scalar_of(s, row, c)
+        if cp != 0 && cp != 32 { return end }
+        end -= 1
+    }
+    0
+}
+
+/// One past the last column that a program has put something in, spaces included.
+pub fn row_length(s: vt.Screen, row: u64) -> u64 {
+    let end = s.cols
+    let r = row_at(s, row)
+    while end > 0 {
+        let c = r.cell(s, end - 1)
+        if c.width_bits() == vt.WIDE_TAIL || scalar_of(s, row, c) != 0 { return end }
+        end -= 1
+    }
+    0
+}
+
+/// Whether the line on `row` goes on in the next one. The emulator marks a row when text runs on
+/// from it and keeps the mark when a program then writes something else there. Text that runs on
+/// has filled its row, unless a wide character came next and had no room.
+pub fn wrapped(s: vt.Screen, row: u64) -> bool {
+    if row + 1 >= s.pages.total_rows { return false }
+    let meta = s.row_meta(row)
+    if !meta.is_wrapped() { return false }
+    let width = if meta.is_double_width() { s.cols / 2 } else { s.cols }
+    let length = row_length(s, row)
+    length >= width || (length + 1 == width && cell_at(s, row + 1, 0).width_bits() == vt.WIDE_PRIMARY)
+}
+
+/// The rows of the soft-wrapped line that `row` is part of, inclusive.
+pub fn line_rows(s: vt.Screen, row: u64) -> (u64, u64) {
+    let from = row
+    let to = row
+    while from > 0 && row - from < MAX_JOINED && wrapped(s, from - 1) { from -= 1 }
+    while to + 1 < s.pages.total_rows && to - row < MAX_JOINED && wrapped(s, to) { to += 1 }
+    (from, to)
+}
+
+/// Text with a cell for every byte.
+pub struct Line {
+    pub text: std.bytes.Bytes
+    pub spots: Vec<Spot>
+}
+
+pub fn Line.new() -> Line { Line { text: std.bytes.Bytes.new(), spots: [] } }
+
+pub fn Line.add(mut l: Line, s: vt.Screen, row: u64, from: u64, to: u64) {
+    let r = row_at(s, row)
+    for col in from..to {
+        let c = r.cell(s, col)
+        if c.width_bits() == vt.WIDE_TAIL || c.width_bits() == vt.WIDE_HEAD { continue }
+        let start = l.text.len()
+        push_cell(s, row, c, mut l.text)
+        for _ in start..l.text.len() { l.spots.push(Spot { row, col }) }
+    }
+}
+
+pub fn Line.str(l: Line) -> str { l.text.to_str() ?? "" }
+
+/// Whether byte `at` is the first of its cell, or the end of the text.
+pub fn Line.starts_cell(l: Line, at: u64) -> bool { at == 0 || at >= l.spots.len() || l.spots[at] != l.spots[at - 1] }
+
+/// Rows `from..=to` as one line, trailing blanks dropped.
+pub fn joined_line(s: vt.Screen, from: u64, to: u64) -> Line {
+    let l = Line.new()
+    for row in from..to + 1 { l.add(s, row, 0, if row < to { s.cols } else { row_end(s, row) }) }
+    l
+}
+
+/// A run of cells on one row, half open.
+@derive(Copy, Eq, Show)
+pub struct Span { pub row: u64, pub from: u64, pub to: u64 }
+
+/// The cells that bytes `from..to` came from, one span per row.
+pub fn Line.cells(l: Line, s: vt.Screen, from: u64, to: u64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for i in from..std.num.min(to, l.spots.len()) {
+        let at = l.spots[i]
+        let end = at.col + (if cell_at(s, at.row, at.col).width_bits() == vt.WIDE_PRIMARY { 2 } else { 1 })
+        let last = out.len()
+        if last > 0 && out[last - 1].row == at.row { out[last - 1].to = std.num.max(out[last - 1].to, end) } else {
+            out.push(Span { row: at.row, from: at.col, to: end })
+        }
+    }
+    out
+}
+
+/// The text from `first` to `last`, both included, as people see it: a line that wraps is one line,
+/// and empty lines count only between others.
+pub fn text_between(s: vt.Screen, first: Spot, last: Spot) -> str {
+    let l = Line.new()
+    let breaks: u64 = 0
+    for row in first.row..std.num.min(last.row + 1, s.pages.total_rows) {
+        if row > first.row && !wrapped(s, row - 1) { breaks += 1 }
+        let from = if row == first.row { first.col } else { 0 }
+        let to = std.num.min(row_length(s, row), if row == last.row { last.col + 1 } else { s.cols })
+        if from >= to { continue }
+        for _ in 0..breaks { l.text.push_byte('\n') }
+        breaks = 0
+        l.add(s, row, from, to)
+    }
+    l.text.into_str_lossy()
+}
