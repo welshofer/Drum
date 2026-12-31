@@ -1,6 +1,6 @@
 # Drum — a modern Cathode
 
-Current product specification, reconciled 2026-10-05. Native macOS 26 terminal app: Swift 6 strict concurrency, SwiftUI and Metal, with AppKit where required by the terminal integration. A working shell with the phosphor CRT appearance inspired by Cathode, sized for a 2560×720 panel and usable at ordinary window sizes.
+Current product specification, reconciled 2026-10-05, with windows and tabs added on 2026-12-30. Native macOS 26 terminal app: Swift 6 strict concurrency, SwiftUI and Metal, with AppKit where required by the terminal integration. A working shell with the phosphor CRT appearance inspired by Cathode, sized for a 2560×720 panel and usable at ordinary window sizes.
 
 [CLAUDE.md](CLAUDE.md) contains current agent rules; this document contains product requirements and acceptance gates. Dated documents record evidence at their stated date/revision. Later implementation notes supersede older mechanisms, not product requirements. The [original kickoff](docs/history/drum-kickoff-2026-09-10.md) is a historical archive, not an implementation template.
 
@@ -12,11 +12,11 @@ Current product specification, reconciled 2026-10-05. Native macOS 26 terminal a
 - CRT curvature, sync wobble, bloom, scanlines, aperture grille, vignette and power-on flyback.
 - Phosphor presets (amber, green, white and custom colour), optional colour-preserving CRT, live visual controls and bundled bitmap-era fonts.
 - Complete factory/user appearance profiles with versioned JSON import/export, plus View-menu font zoom and reset.
-- One ordinary resizable window with a standard title bar; the user can maximise it on the desired display. No display pinning, borderless mode or screen picker.
+- Any number of ordinary resizable windows with a standard title bar and macOS's own tabs, each with a shell of its own; the user can maximise them on the desired display. No display pinning, borderless mode or screen picker.
 - Direct native terminal rendering when CRT is disabled.
 - Optional boot tone, parsed terminal bell, key clicks, flyback whine and hum, each with volume and finite preview controls. All sounds default off; see [sound behavior and fidelity](docs/sound.md).
 
-**Out (v1):** tabs, split panes, ligatures and GPU-side true persistence. True persistence remains a conditional future phase (§5.1), not a commitment to implement it now.
+**Out (v1):** split panes, bringing windows and tabs back at the next launch, ligatures and GPU-side true persistence. True persistence remains a conditional future phase (§5.1), not a commitment to implement it now.
 
 ## 2. Architecture
 
@@ -24,8 +24,11 @@ Use `@Observable` state injected with `@Environment`; no MVVM, `ObservableObject
 
 | Responsibility | Maintained implementation |
 | --- | --- |
-| One `Window` plus Settings scene, launch and quit lifecycle | [DrumApp.swift](Drum/App/DrumApp.swift) |
-| App state, settings persistence and power transitions | [AppState.swift](Drum/App/AppState.swift) |
+| Settings scene and menus | [DrumApp.swift](Drum/App/DrumApp.swift), [DrumCommands.swift](Drum/App/DrumCommands.swift) |
+| Launch and quit lifecycle | [AppDelegate.swift](Drum/App/AppDelegate.swift) |
+| Windows and tabs | [TerminalWindows.swift](Drum/App/TerminalWindows.swift), [TerminalWindow.swift](Drum/App/TerminalWindow.swift) |
+| App state and settings persistence, for all windows | [AppState.swift](Drum/App/AppState.swift) |
+| One terminal with its power switch, for each window and tab | [Tube.swift](Drum/App/Tube.swift) |
 | Picture/input stage composition and shared insets | [RootView.swift](Drum/App/RootView.swift) |
 | Long-lived terminal, shell and row flashes | [TerminalSession.swift](Drum/Terminal/TerminalSession.swift) |
 | SwiftTerm host, native/CRT mode switching | [TerminalView.swift](Drum/Terminal/TerminalView.swift) |
@@ -37,7 +40,9 @@ Use `@Observable` state injected with `@Environment`; no MVVM, `ObservableObject
 
 **Terminal engine:** SwiftTerm via SPM owns parsing, PTY, input, resize and scrollback. Do not write another VT parser. Keep the same terminal and PTY alive through host rebuilds, power animation and rendering-mode changes. Use the resolved dependency source when choosing extension points; public methods are not necessarily open to override.
 
-When the login shell is not an executable file, Drum names it on screen and starts `/bin/zsh` instead. Programs get the first language in System Settings as `LANG` when the system has a locale for it, else US English. Shell launch failure stays stopped and offers a bounded **Tube → Retry Shell** action. Unexpected exits restart in the folder where the system last saw the shell. Drum looks shortly after output, so this needs no shell integration. A local folder that the shell reports (OSC 7) counts until the next look. If the folder is gone, cannot be entered or does not respond, the shell starts at home. Application quit cancels pending restart work before terminating a still-owned process.
+When the login shell is not an executable file, Drum names it on screen and starts `/bin/zsh` instead. Programs get the first language in System Settings as `LANG` when the system has a locale for it, else US English. Shell launch failure stays stopped and offers a bounded **Tube → Retry Shell** action. Unexpected exits restart in the folder where the system last saw the shell. Drum looks shortly after output, so this needs no shell integration. A local folder that the shell reports (OSC 7) counts until the next look. If the folder is gone, cannot be entered or does not respond, the shell starts at home. Closing a window or tab and quitting cancel pending restart work before they end a still-owned process.
+
+That works like a terminal that is disconnected: the shell gets SIGHUP, ends its jobs and itself, and macOS ends the program in the foreground. While Drum goes on, a shell that ignores this is killed after three seconds. What `nohup` has started goes on, as in other terminals. No shell inherits the terminals of other windows, or programs there could type into them.
 
 Terminal-output clipboard queries are denied. Output-driven writes require the Terminal settings opt-in and are limited to 64 KiB; ordinary user Copy/Paste remains available. Pasted text loses its control characters, including escape and Ctrl-C but not tab, newline or carriage return, so it cannot carry its own end-of-paste marker; the clipboard itself is unchanged, and a paste without text is still announced to programs that use bracketed paste. Other programs get Return at the end of each line, as if it were typed. Text dropped on the terminal is pasted the same way. Dropped files arrive as paths with backslash escapes, each followed by a space; a drop is refused when a file name holds a control character. Activated HTTP(S) links use the platform opener. Local-file and application links show their destination and require explicit confirmation; unsafe script/data schemes are blocked. Programs can show images from what they print, up to SwiftTerm's size limits, but cannot make Drum open files for that.
 
@@ -85,15 +90,19 @@ The native input view exposes one read-only accessibility text surface in both r
 
 **Find:** Edit → Find (⌘F) shows a find bar above the picture in both rendering modes. It searches the screen and the scrollback in any case, joins wrapped lines, and starts with the selected text or the latest match. ⌘G and ⌘⇧G, or Return and Shift-Return in the bar, move through the matches; Escape returns typing to the terminal with the match selected. While the bar is open, the count follows the output, and the bar moves to the bottom when it would cover the match. In a full-screen program it searches that program's screen.
 
-**Closing while a program runs:** Drum asks before it closes the window or quits while a program other than the shell is in the foreground, also when the Mac logs out. Background jobs do not count, nor do tmux and screen, which go on without the terminal. About once a second, Drum looks which process group has the terminal. That needs the shell's job control, which is on unless someone turns it off. After "Quit", the window closes without the power-off effect. While Drum is hidden, it comes back to ask, and "Quit" plays the effect.
+**Closing while a program runs:** Drum asks before it closes a tab or window or quits while a program other than the shell is in the foreground, also when the Mac logs out. It asks once, however many programs would end, also when macOS closes several tabs or windows. Background jobs do not count, nor do tmux and screen, which go on without the terminal. About once a second, Drum looks which process group has the terminal. That needs the shell's job control, which is on unless someone turns it off. While Drum is hidden, it comes back to ask before it quits.
+
+**When a shell ends:** `exit` and ⌃D close its tab or window, whatever the exit status. The last one stays open and gets a new shell, and so does one where nobody has typed anything or where the shell was killed: something went wrong then, and the screen says what.
 
 **Font zoom:** View → Increase/Decrease/Reset Font Size uses ⌘+/⌘−/⌘0, also accepts ⌘= for ⌘+, stays within 8–48 pt, and persists the current size. Reset uses the selected face's recommended size. Font changes resize the existing terminal and PTY without DECSTR; geometry changes may reflow text and clear selection. The pinned SwiftTerm adapter is documented in `TerminalView+Appearance.swift` and covered by live-process/mode tests.
 
 ## 3. Window
 
-Use the single `Window` scene with a standard dark title bar, normal resizing, zoom and native full-screen behavior. No screen-pinning state or `ScreenPinning.swift` is required.
+Use ordinary AppKit windows with a standard dark title bar, normal resizing, zoom, native full-screen behavior and native tabs, and SwiftUI for what is in them. SwiftUI's own windows cannot open a tab, and ask one by one before the app quits. No screen-pinning state or `ScreenPinning.swift` is required.
 
-The title is the one that a program sets, or Drum. The shell's current folder follows it, with a tilde for the home folder; of a long path only the end is shown. Drum looks for the folder after output and when another program comes to the front. It shows no folder icon there, because macOS would read the folder for it, and a network volume may not answer.
+The first window opens where the last one was. Others open a little beside the one in front, tabs to the right of it, and both with the shell in its folder. Settings and the font size are the same everywhere. Menu items are for the terminal in front, or the last one that was; only Close Window is always for the window with the keyboard, which can be the settings. The red button closes the window with all its tabs, ⌘W only the tab in front. Drum quits with its last window.
+
+The title is the one that a program sets, or Drum. The shell's current folder follows it, with a tilde for the home folder; of a long path only the end is shown. A tab shows the title that a program sets, else the program in the foreground, else the last part of the folder. Drum looks for the folder after output and when another program comes to the front. It shows no folder icon there, because macOS would read the folder for it, and a network volume may not answer.
 
 Help → Drum Help (⌘?) opens the README's section on using Drum in the browser.
 
@@ -129,7 +138,7 @@ True persistence remains optional only if the existing effect looks flat on the 
 
 ## 6. Power-on
 
-At launch and on ⌘R, play the 700 ms flyback/reveal; on ordinary quit, play the 300 ms reverse transition. [PowerOnTransition.swift](Drum/CRT/PowerOnTransition.swift) supplies the transition. Power cycling preserves the terminal session.
+In each new window and tab and on ⌘R, play the 700 ms flyback/reveal; on ordinary quit, play the 300 ms reverse transition everywhere. [PowerOnTransition.swift](Drum/CRT/PowerOnTransition.swift) supplies the transition. Power cycling is for the terminal in front and preserves its session. The boot tone sounds at launch and on ⌘R, but not for further windows and tabs; hum and flyback whine go on until the last one is off.
 
 With system Reduce Motion requested, pause continuous wobble and use a restrained 150 ms power fade without flyback or vertical scaling. This rendering policy is transient and preserves saved artistic settings; necessary terminal updates continue. [Hosted RootView checks](docs/reduced-motion-followup-20261005.md) verify live injected policy changes and the current uninjected OS value while preserving the PTY, selection and saved settings. A recorded actual system-preference change and visual transition exercise remains open.
 

@@ -3,15 +3,16 @@ import SwiftUI
 /// Black window → (power transition) → the CRT stage.
 struct RootView: View {
     @Environment(AppState.self) private var state
+    @Environment(Tube.self) private var tube
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             Color.black
-            if state.isPoweredOn {
+            if tube.isPoweredOn {
                 CRTStage()
-                    .overlay(alignment: state.terminal.search.isAtBottom ? .bottomTrailing : .topTrailing) {
-                        if state.terminal.search.isPresented { FindBar(search: state.terminal.search).padding(12) }
+                    .overlay(alignment: tube.terminal.search.isAtBottom ? .bottomTrailing : .topTrailing) {
+                        if tube.terminal.search.isPresented { FindBar(search: tube.terminal.search).padding(12) }
                     }
                     .transition(PowerOnTransition.asymmetric(tint: state.crt.phosphor.swiftUIColor,
                                                             reduceMotion: reduceMotion))
@@ -28,17 +29,7 @@ struct RootView: View {
                 .hidden()
                 .accessibilityHidden(true)
         }
-        .navigationTitle(state.terminal.title)
-        .navigationSubtitle(state.terminal.subtitle)
-        // SwiftUI asks before it closes the window and before the app quits, but
-        // not while the app is hidden. `AppDelegate` does so then.
-        .dismissalConfirmationDialog(AppDelegate.question.title, shouldPresent: state.terminal.foreground.isBusy) {
-            Button("Quit", role: .destructive) {}
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(AppDelegate.question.message)
-        }
-        .task { state.powerOn() }
+        .task { state.powerOn(tube) }
     }
 }
 
@@ -48,6 +39,7 @@ struct RootView: View {
 /// because SwiftUI's shader modifiers cannot host AppKit views (Phase 1 finding).
 struct CRTStage: View {
     @Environment(AppState.self) private var state
+    @Environment(Tube.self) private var tube
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -55,7 +47,7 @@ struct CRTStage: View {
     /// in device pixels, and the window can move between 1× and 2× displays.
     private var settings: CRTSettings {
         state.crt.forRendering(scale: Float(displayScale),
-                               liveResize: state.terminal.mirror.isLiveResizing, reduceMotion: reduceMotion)
+                               liveResize: tube.terminal.mirror.isLiveResizing, reduceMotion: reduceMotion)
     }
 
     var body: some View {
@@ -65,7 +57,7 @@ struct CRTStage: View {
                 if state.crt.enabled {
                     PictureStage(date: context.date)
                         .crt(settings, time: time,
-                             liveResize: state.terminal.mirror.isLiveResizing)
+                             liveResize: tube.terminal.mirror.isLiveResizing)
                 }
                 InputStage(pointerMap: TerminalPointerMap(settings: settings, time: time))
             }
@@ -73,8 +65,8 @@ struct CRTStage: View {
     }
 
     private var needsAnimation: Bool {
-        state.terminal.mirror.isVisible && !state.terminal.mirror.isLiveResizing &&
-            (settings.isWobbling || !state.terminal.flashes.isEmpty)
+        tube.terminal.mirror.isVisible && !tube.terminal.mirror.isLiveResizing &&
+            (settings.isWobbling || !tube.terminal.flashes.isEmpty)
     }
 
     /// Breathing room inside the bezel so the barrel and vignette never eat the
@@ -91,9 +83,10 @@ struct CRTStage: View {
 struct PictureStage: View {
     let date: Date
     @Environment(AppState.self) private var state
+    @Environment(Tube.self) private var tube
 
     var body: some View {
-        let mirror = state.terminal.mirror
+        let mirror = tube.terminal.mirror
         Color.black
             .overlay(alignment: .topLeading) {
                 if let image = mirror.image {
@@ -104,7 +97,7 @@ struct PictureStage: View {
                         .overlay(alignment: .top) { ProgressOverlay(mirror: mirror) }
                         .overlay {
                             if !mirror.isLiveResizing {
-                                GlowOverlay(session: state.terminal, date: date)
+                                GlowOverlay(session: tube.terminal, date: date)
                             }
                         }
                         .padding(CRTStage.inset)
@@ -118,9 +111,10 @@ struct PictureStage: View {
 struct InputStage: View {
     let pointerMap: TerminalPointerMap
     @Environment(AppState.self) private var state
+    @Environment(Tube.self) private var tube
 
     var body: some View {
-        TerminalView(session: state.terminal, theme: TerminalTheme(state: state), crtEnabled: state.crt.enabled,
+        TerminalView(session: tube.terminal, theme: TerminalTheme(state: state), crtEnabled: state.crt.enabled,
                      pointerMap: pointerMap)
             .padding(CRTStage.inset)
     }

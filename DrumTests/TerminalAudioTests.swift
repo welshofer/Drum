@@ -228,11 +228,39 @@ struct TerminalAudioTests {
         first.crt.enabled = false
         let second = AppState(defaults: defaults)
         #expect(second.sound == first.sound)
-        #expect(second.terminal.view.keyClicksEnabled)
+        #expect(second.addTube().terminal.view.keyClicksEnabled)
         #expect(!second.crt.enabled)
         let decoded = try JSONDecoder().decode(SoundSettings.self, from: Data(#"{"hum":{"enabled":true,"volume":5}}"#.utf8))
         #expect(decoded.hum.volume == 1)
         #expect(!decoded.bell.enabled)
+    }
+
+    /// Tabs and windows share one loudspeaker.
+    @Test func theRoomIsLoudUntilTheLastTubeIsOff() async throws {
+        let domain = "drum.audio.tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let playback = RecordingPlayback()
+        let state = AppState(defaults: defaults, audio: TerminalAudio(playback: playback, previewPlayback: RecordingPlayback()))
+        state.makeTerminal = { TerminalSession(startingIn: $0) { _, _ in } }
+        (state.sound.boot.enabled, state.sound.hum.enabled) = (true, true)
+        state.audio.setActive(true)
+        func boots() -> Int { playback.events.count { $0.sound == .boot } }
+        let first = state.addTube(), second = state.addTube()
+        state.powerOn(first)
+        state.powerOn(second)
+        #expect(boots() == 1 && playback.live.contains(.hum), "Another tab makes no noise")
+        state.cyclePower(second)
+        #expect(!second.isPoweredOn && first.isPoweredOn && playback.live.contains(.hum))
+        for _ in 0..<300 where !second.isPoweredOn { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(second.isPoweredOn && boots() == 2)
+        state.cyclePower(second)
+        state.remove(second)
+        #expect(state.current === first && playback.live.contains(.hum))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(!second.isPoweredOn && boots() == 2, "It was closed in the meantime")
+        state.powerOff(first)
+        #expect(playback.live.isEmpty)
     }
 
     @Test func oneUnreadableSoundFieldKeepsTheOthers() throws {

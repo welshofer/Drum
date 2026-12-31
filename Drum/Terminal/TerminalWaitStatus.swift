@@ -12,4 +12,7 @@ enum TerminalWaitStatus {
         if signal == 0x7f { return "nonterminal wait status" }
         return "signal \(signal)" + (status & 0x80 == 0 ? "" : " (core dumped)")
     }
+
+    /// It ended by itself, whatever it had to say, and nobody killed it.
+    static func isExit(_ status: Int32?) -> Bool { status.map { $0 & 0x7f == 0 } ?? false }
 }

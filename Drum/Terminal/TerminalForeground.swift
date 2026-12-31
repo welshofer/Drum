@@ -8,6 +8,8 @@ import Observation
 final class TerminalForeground {
     /// A program other than the shell is in front, and would end with the terminal.
     private(set) var isBusy = false
+    /// What that program is called.
+    private(set) var program: String?
     @ObservationIgnored private var watching: Task<Void, Never>?
     /// Called after another program came to the front.
     @ObservationIgnored var changed: () -> Void = {}
@@ -37,6 +39,8 @@ final class TerminalForeground {
                 let isShell = group == shell && (program == shellsName || Self.shells.contains(program))
                 let found = group > 0 && !isShell && !Self.outlasting.contains(program)
                 if isBusy != found { isBusy = found }
+                let other = isShell || program.isEmpty ? nil : program
+                if self.program != other { self.program = other }
                 if (group, program) != before { changed() }
                 before = (group, program)
             }
@@ -47,6 +51,7 @@ final class TerminalForeground {
         watching?.cancel()
         watching = nil
         isBusy = false
+        program = nil
     }
 
     isolated deinit { watching?.cancel() }

@@ -10,14 +10,12 @@ struct TerminalZoomTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        state.terminal.shutdown() // Prevent the production login-shell path.
-        let controller = NSHostingController(rootView: RootView().environment(state))
-        controller.sizingOptions = .minSize // As the app's window does.
-        let window = NSWindow(contentViewController: controller)
-        defer { window.orderOut(nil) }
+        let tube = state.addTubeWithoutShell()
+        let window = TerminalWindow(tube: tube, state: state, windows: TerminalWindows(state: state))
+        defer { window.close() }
         window.setContentSize(NSSize(width: 1280, height: 400))
-        state.powerOn()
-        let view = state.terminal.view
+        state.powerOn(tube)
+        let view = tube.terminal.view
         let terminal = view.getTerminal()
         // The view starts out at another size, outside any window.
         func isLaidOut() -> Bool { view.window === window && view.bounds.width > 1_100 }
@@ -40,7 +38,6 @@ struct TerminalZoomTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         for font in TerminalFontChoice.allCases {
             state.select(font)
             state.zoomFont(by: 1)
@@ -63,7 +60,6 @@ struct TerminalZoomTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         SettingsStore(defaults: defaults).save(23.5, for: .fontSize)
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         #expect(state.fontSize == 23.5 && state.sliderFontSize == 23.5, "A saved size is shown as it is")
         for (position, size) in [(15.6, 16.0), (15.4, 15), (8, 8), (48, 48)] {
             state.sliderFontSize = position
@@ -78,11 +74,11 @@ struct TerminalZoomTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        state.terminal.shutdown() // Prevent the production login-shell path.
+        let tube = state.addTubeWithoutShell()
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 300),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: RootView().environment(state))
+        window.contentView = NSHostingView(rootView: RootView().environment(state).environment(tube))
         defer { window.contentView = nil; window.close() }
         window.layoutIfNeeded()
         let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
@@ -119,9 +115,7 @@ struct TerminalZoomTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        // Own a harmless test process; prevent the production login-shell path.
-        state.terminal.shutdown()
-        let view = state.terminal.view
+        let view = state.addTubeWithoutShell().terminal.view // It gets a harmless program.
         let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 800, height: 300), styleMask: .titled, backing: .buffered, defer: false)
         window.contentView = view
         window.orderFront(nil)

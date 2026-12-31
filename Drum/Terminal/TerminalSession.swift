@@ -17,15 +17,18 @@ final class TerminalSession {
     let foreground = TerminalForeground()
     let search: TerminalSearch
 
-    private(set) var title = "Drum"
+    static let untitled = "Drum"
+    private(set) var title = untitled
     /// The shell's folder.
     private(set) var subtitle = "~"
+    /// There is little room in a tab, and "Drum" on each of them would say nothing.
+    var tabTitle: String { title == Self.untitled ? foreground.program ?? (subtitle as NSString).lastPathComponent : title }
     @ObservationIgnored private var titleChanges = 0
     private(set) var isRunning = false
     private(set) var launchError: String?
     private(set) var launchFailures = 0
     /// Where the system last saw the shell, or a folder that it reported since.
-    @ObservationIgnored private var folder: TerminalFolder? {
+    @ObservationIgnored private(set) var folder: TerminalFolder? {
         didSet { if let folder { show(folder) } }
     }
     @ObservationIgnored private var reports = 0
@@ -37,7 +40,7 @@ final class TerminalSession {
     static let maxLaunchFailures = 4
     var canRetryLaunch: Bool { !isShuttingDown && launchError != nil && launchFailures < Self.maxLaunchFailures }
     @ObservationIgnored private let launch: @MainActor (DrumTerminalView, String) -> Void
-    @ObservationIgnored var terminateProcess: @MainActor (DrumTerminalView) -> Void = { $0.terminate() }
+    @ObservationIgnored var terminateProcess: @MainActor (DrumTerminalView) -> Void = hangUp
     /// What `TerminalTheme.apply` last applied; lives here, not in the host
     /// view, because the host may be rebuilt while the terminal survives.
     @ObservationIgnored var appliedTheme: TerminalTheme?
@@ -54,13 +57,20 @@ final class TerminalSession {
     @ObservationIgnored private var restart: Task<Void, Never>?
     @ObservationIgnored private var lastOutput: ContinuousClock.Instant?
     private(set) var isShuttingDown = false
+    /// Someone has typed something, or a paste has.
+    @ObservationIgnored var hasInput = false
+    /// Called when `exit` or ⌃D has ended the shell. Closes the window and returns
+    /// true, unless it is the last one.
+    @ObservationIgnored var closeWindow: () -> Bool = { false }
     @ObservationIgnored private let restartDelay: Duration
 
-    init(defaults: UserDefaults = .standard,
+    init(startingIn folder: TerminalFolder? = nil,
+         defaults: UserDefaults = .standard,
          restartDelay: Duration = .milliseconds(600),
          launch: @escaping @MainActor (DrumTerminalView, String) -> Void = { launchShell($0, directory: $1) }) {
         self.launch = launch
         self.restartDelay = restartDelay
+        self.folder = folder
         view = DrumTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 300))
         search = TerminalSearch(view: view)
         view.search = search
@@ -148,10 +158,13 @@ final class TerminalSession {
     private func start(in path: String?) {
         let path = path ?? NSHomeDirectory()
         show(TerminalFolder(reported: path))
+        hasInput = false
         launch(view, path)
         isRunning = view.process.running
         if isRunning {
             launchFailures = 0
+            // Or the shells of later windows would have a hand on this terminal.
+            _ = fcntl(view.process.childfd, F_SETFD, FD_CLOEXEC)
             foreground.watch(shell: view.process.shellPid, terminal: view.process.childfd)
         } else {
             launchFailures += 1
@@ -182,8 +195,24 @@ final class TerminalSession {
                           currentDirectory: directory)
     }
 
-    /// Application quit owns cancellation and termination; a host rebuild or
-    /// cosmetic power cycle must never shut down the long-lived shell.
+    /// Tells the shell that its terminal is gone, as macOS does when an app ends.
+    /// The shell and its programs end then. SwiftTerm only sends a signal that
+    /// shells ignore, and leaves what has ended in the list of processes.
+    static func hangUp(_ view: DrumTerminalView) {
+        let shell = view.process.shellPid
+        kill(shell, SIGHUP)
+        view.terminate()
+        Task.detached {
+            for tries in 1...50 {
+                guard waitpid(shell, nil, WNOHANG) == 0 else { return }
+                if tries == 30 { kill(shell, SIGKILL) } // It has been told to ignore the other one.
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    /// Closing the window and quitting own cancellation and termination; a host
+    /// rebuild or cosmetic power cycle must never shut down the long-lived shell.
     func shutdown() {
         guard !isShuttingDown else { return }
         isShuttingDown = true
@@ -304,9 +333,9 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         mirror.markDirty()
     }
 
-    /// Shown by `RootView` via `navigationTitle`.
+    /// `TerminalWindow` shows it.
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
-        self.title = title.isEmpty ? "Drum" : title
+        self.title = title.isEmpty ? Self.untitled : title
         titleChanges += 1
     }
 
@@ -321,8 +350,10 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         reports += 1
     }
 
-    /// The shell went away (exit, ⌃D). Say so on the tube and start a fresh
-    /// one, unless it keeps dying, in which case stop and say that instead.
+    /// The shell went away (exit, ⌃D). That closes its window or tab, if there are
+    /// others. In the last one, or if nobody has typed anything and the shell must
+    /// have failed, say so on the tube and start a fresh one, unless it keeps
+    /// dying, in which case stop and say that instead.
     func processTerminated(source: SwiftTerm.TerminalView, exitCode: Int32?) {
         isRunning = false
         restart?.cancel()
@@ -331,6 +362,7 @@ extension TerminalSession: @MainActor LocalProcessTerminalViewDelegate {
         looking = nil
         foreground.stop()
         guard !isShuttingDown else { return }
+        if hasInput, TerminalWaitStatus.isExit(exitCode), closeWindow() { return }
         let status = TerminalWaitStatus.describe(exitCode)
         let now = Date()
         restarts = restarts.filter { now.timeIntervalSince($0) < Self.restartWindow } + [now]

@@ -13,7 +13,7 @@ struct RootReducedMotionTests {
         let fixture = try MotionFixture(request: request)
         defer { fixture.stop() }
         try await fixture.waitForReady()
-        let view = fixture.state.terminal.view
+        let view = fixture.terminal.view
         let process = try #require(view.process)
         let pid = process.shellPid
         let engine = view.getTerminal()
@@ -47,10 +47,10 @@ struct RootReducedMotionTests {
 
             // Actual PTY output must still invalidate and update the mirror
             // while continuous wobble is paused; no manual invalidation here.
-            let image = try #require(fixture.state.terminal.mirror.image)
+            let image = try #require(fixture.terminal.mirror.image)
             let marker = "motion-live-\(index)"
             view.insertText(marker + "\n", replacementRange: NSRange(location: NSNotFound, length: 0))
-            try await fixture.waitUntil { fixture.buffer.contains(marker) && fixture.state.terminal.mirror.image !== image }
+            try await fixture.waitUntil { fixture.buffer.contains(marker) && fixture.terminal.mirror.image !== image }
             print("Drum hosted ReduceMotion initial=\(initiallyReduced) live=\(reduced) animated=\(map.settings.animated) timeZero=\(map.time == 0) PTYunchanged=\(process.shellPid == pid) savedJSONunchanged=\(fixture.defaults.data(forKey: "drum.crt.v3") == savedJSON)")
             // Restore a fixed selection before the next preference change.
             view.selection.setSelection(start: Position(col: 0, row: 0), end: Position(col: 2, row: 0))
@@ -62,11 +62,11 @@ struct RootReducedMotionTests {
             request.reduced = reduced
             try await fixture.waitUntil { view.pointerMap?.settings.animated == !reduced }
             let start = ContinuousClock.now
-            fixture.state.powerOff()
+            fixture.state.powerOff(fixture.tube)
             try await fixture.waitUntil { view.window == nil }
             let detach = start.duration(to: .now)
             #expect(process.running && process.shellPid == pid)
-            fixture.state.powerOn()
+            fixture.state.powerOn(fixture.tube)
             try await fixture.waitUntil { view.window === fixture.window && view.pointerMap?.settings.animated == !reduced }
             #expect(view.getTerminal() === engine && fixture.window.firstResponder === view)
             #expect(fixture.state.crt == saved && fixture.defaults.data(forKey: "drum.crt.v3") == savedJSON)
@@ -79,7 +79,7 @@ struct RootReducedMotionTests {
         let fixture = try MotionFixture(request: nil)
         defer { fixture.stop() }
         try await fixture.waitForReady()
-        let map = try #require(fixture.state.terminal.view.pointerMap)
+        let map = try #require(fixture.terminal.view.pointerMap)
         #expect(map.settings.animated == !before)
         #expect(map.settings.isWobbling == !before)
         #expect(before == NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -94,12 +94,13 @@ struct RootReducedMotionTests {
 
 private struct HostedMotionRoot: View {
     let state: AppState
+    let tube: Tube
     let request: MotionRequest
     var body: some View {
         // The selected SDK exposes this writable override; the
         // documented accessibilityReduceMotion environment value is get-only.
         // This is local injection, not a system-preference change.
-        RootView().environment(state).environment(\._accessibilityReduceMotion, request.reduced)
+        RootView().environment(state).environment(tube).environment(\._accessibilityReduceMotion, request.reduced)
     }
 }
 
@@ -107,6 +108,8 @@ private struct HostedMotionRoot: View {
     let domain = "drum.motion.followup.\(UUID().uuidString)"
     let defaults: UserDefaults
     let state: AppState
+    let tube: Tube
+    var terminal: TerminalSession { tube.terminal }
     let window: NSWindow
     let hosting: NSHostingView<AnyView>
 
@@ -118,13 +121,13 @@ private struct HostedMotionRoot: View {
         state.crt.phosphor.bloomStrength = 0.65
         // Disable automatic shell launches/restarts before hosting. The real
         // view/mirror callbacks remain wired to this test-owned session.
-        state.terminal.shutdown()
-        state.terminal.view.startProcess(executable: "/bin/sh",
+        tube = state.addTubeWithoutShell()
+        tube.terminal.view.startProcess(executable: "/bin/sh",
             args: ["-c", "printf 'RM-READY\\r\\n'; exec /bin/cat"],
             environment: ["TERM=xterm-256color", "PATH=/usr/bin:/bin"])
         let root: AnyView
-        if let request { root = AnyView(HostedMotionRoot(state: state, request: request)) }
-        else { root = AnyView(RootView().environment(state)) }
+        if let request { root = AnyView(HostedMotionRoot(state: state, tube: tube, request: request)) }
+        else { root = AnyView(RootView().environment(state).environment(tube)) }
         hosting = NSHostingView(rootView: root)
         window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 720, height: 360),
                             styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -138,14 +141,14 @@ private struct HostedMotionRoot: View {
         window.makeKeyAndOrderFront(nil)
     }
 
-    var buffer: String { String(decoding: state.terminal.view.getTerminal().getBufferAsData(), as: UTF8.self) }
+    var buffer: String { String(decoding: terminal.view.getTerminal().getBufferAsData(), as: UTF8.self) }
 
     func waitForReady() async throws {
-        try await waitUntil { state.isPoweredOn && state.terminal.view.window === window &&
-            state.terminal.view.pointerMap != nil && state.terminal.mirror.image != nil && buffer.contains("RM-READY") }
+        try await waitUntil { tube.isPoweredOn && terminal.view.window === window &&
+            terminal.view.pointerMap != nil && terminal.mirror.image != nil && buffer.contains("RM-READY") }
         try await Task.sleep(for: .milliseconds(850))
-        #expect(state.terminal.mirror.isVisible)
-        window.makeFirstResponder(state.terminal.view)
+        #expect(terminal.mirror.isVisible)
+        window.makeFirstResponder(terminal.view)
     }
 
     func waitUntil(_ condition: () -> Bool) async throws {
@@ -155,9 +158,9 @@ private struct HostedMotionRoot: View {
     }
 
     func stop() {
-        state.terminal.mirror.stop()
-        state.terminal.view.processDelegate = nil
-        state.terminal.view.terminate()
+        terminal.mirror.stop()
+        terminal.view.processDelegate = nil
+        terminal.view.terminate()
         window.contentView = nil
         window.close()
         defaults.removePersistentDomain(forName: domain)

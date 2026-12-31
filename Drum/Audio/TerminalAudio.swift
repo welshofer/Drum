@@ -56,6 +56,8 @@ final class TerminalAudio: TerminalSoundEvents {
         if !active { bellMissed(true) }
     }
     func clickKey() { playEvent(.keyClick) }
+    /// For a power cycle in one window while others stay on.
+    func playBootTone() { playEvent(.boot) }
 
     private func playEvent(_ sound: TerminalSound) {
         guard poweredOn, active, settings[sound].enabled, settings.gain(for: sound) > 0 else { return }

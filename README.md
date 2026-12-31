@@ -16,7 +16,7 @@ That feeling is the inspiration. Drum is an independent project with its own Swi
 
 ## What it does
 
-- Runs your login shell in one ordinary, resizable macOS window, with native full-screen support. When the shell ends, a new one starts in the same folder.
+- Runs your login shell in ordinary macOS windows and tabs, as many as you like, with native full-screen support. A new one starts in the folder of the one in front.
 - Adds bloom, scanlines, an aperture grille, curvature, vignette, and subtle sync wobble.
 - Offers amber, green, white, and custom phosphors, plus a **Preserve colours** mode for ANSI and true-colour output.
 - Includes Glass TTY VT220, IBM VGA 8×16, and system monospace fonts, with quick font zoom.
@@ -25,14 +25,14 @@ That feeling is the inspiration. Drum is an independent project with its own Swi
 - Takes dropped files as paths, offers Copy and Paste on right-click, and shows a bell in the Dock while another app is in front.
 - Provides optional synthesized boot tones, terminal bells, key clicks, CRT flyback whine, and system hum. Sounds start off and pause when Drum is inactive.
 - Lets you turn CRT effects off while keeping the same running shell.
-- Shows the shell's current folder in the title bar.
-- Asks before closing or quitting while a program runs in the foreground.
+- Shows the shell's current folder in the title bar, and the running program or the folder on each tab.
+- Asks before closing or quitting while programs run in the foreground.
 
 ## Current limits
 
 Drum is an early project. This is what it doesn't do, or doesn't do well:
 
-- **One window:** there are no tabs or split panes, and they are outside the current scope.
+- **Windows and tabs:** Drum doesn't bring them back after you quit, and there are no split panes. All of them share the same settings, including the font size.
 - **CPU use:** some full-screen programs, such as btop, make Drum redraw the whole picture about 25 times a second while the CRT effect is on. In a large window, that keeps more than one core of an M5 Max busy. Turning the CRT effect off avoids it.
 - **Untrusted text:** don't use Drum for files or servers you don't trust. Its protection against text that is made to attack a terminal isn't complete yet.
 - **Bold and italic:** the two retro fonts don't have them.
@@ -106,6 +106,10 @@ Imported profiles are added to your saved list; choose **Apply Profile** to use 
 
 | Shortcut | Action |
 | --- | --- |
+| ⌘N / ⌘T | Open a new window / tab |
+| ⌘W / ⌘⇧W | Close the tab / the window with all its tabs |
+| ⌃⇥ / ⌃⇧⇥ | Show the next / previous tab |
+| ⌘1 to ⌘8 / ⌘9 | Show that tab / the last one |
 | ⌘+ / ⌘− | Increase / decrease font size |
 | ⌘0 | Reset the selected font to its recommended size |
 | ⌘← / ⌘→ | Go to the start / end of the line you are typing |
@@ -123,7 +127,9 @@ Imported profiles are added to your saved list; choose **Apply Profile** to use 
 
 On a laptop, fn with an arrow key makes Home (←), End (→), Page Up (↑) and Page Down (↓).
 
-When the shell ends, for example after `exit`, Drum starts a new one. To quit, close the window or press ⌘Q.
+When a shell ends after `exit` or ⌃D, its tab or window closes. The last one stays open, and a new shell starts there in the same folder. To quit, close the last window or press ⌘Q.
+
+Drag a tab out of its window to give it one of its own. **Window → Merge All Windows** collects everything in one window.
 
 Drop files on the terminal to insert their paths, ready to use as arguments.
 
@@ -139,7 +145,7 @@ Drum runs real shell commands with your user account's normal permissions. It is
 
 ## Development
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and project conventions. The tests open Drum windows on your screen for a minute or so. [drum-spec.md](drum-spec.md) describes the current scope and acceptance gates; [CLAUDE.md](CLAUDE.md) records implementation invariants.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for checks and project conventions. The tests run in windows that are fully transparent, so you can go on working for the two minutes that they take. [drum-spec.md](drum-spec.md) describes the current scope and acceptance gates; [CLAUDE.md](CLAUDE.md) records implementation invariants.
 
 The existing AppIntents metadata tooling warning remains unresolved. Regression tests are useful evidence, but physical-display readability, real IME/VoiceOver interaction, and presentation performance still need their specified acceptance checks. Screenshots do not establish those results.
 

@@ -21,6 +21,7 @@ private struct ResizableWindow: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             window?.styleMask.insert(.resizable)
+            window?.stayUnseenInTests()
         }
     }
 

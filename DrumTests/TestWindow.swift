@@ -1,14 +1,16 @@
 import AppKit
+@testable import Drum
 
-/// Its views act as if it had the keyboard. In truth that stays with whoever is
-/// working on this Mac, and so does the mouse: what someone types or points at
-/// meanwhile would get into the tests, and never reach the app it was meant for.
+/// Nobody sees it, though macOS draws it like any other. Its views act as if it had
+/// the keyboard. In truth that stays with whoever is working on this Mac, and so
+/// does the mouse: what someone types or points at meanwhile would get into the
+/// tests, and never reach the app it was meant for.
 final class TestWindow: NSPanel {
     override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: styleMask.union(.nonactivatingPanel), backing: backing, defer: flag)
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
-        ignoresMouseEvents = true
+        stayUnseenInTests()
     }
 
     override var isKeyWindow: Bool { true }
@@ -19,5 +21,14 @@ final class TestWindow: NSPanel {
     /// when it comes and goes.
     override func sendEvent(_ event: NSEvent) {
         if ![.mouseEntered, .mouseExited, .cursorUpdate].contains(event.type) { super.sendEvent(event) }
+    }
+}
+
+extension AppState {
+    /// The login shell of whoever runs the tests has no part in them.
+    func addTubeWithoutShell() -> Tube {
+        let tube = addTube()
+        tube.terminal.shutdown()
+        return tube
     }
 }

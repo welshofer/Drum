@@ -66,7 +66,8 @@ struct TerminalPerformanceTests {
         state.crt.enabled = mode != "native"
         if mode == "crt-no-bloom" { state.crt.phosphor.bloomStrength = 0 }
         if mode == "crt-static" { state.crt.animated = false }
-        let session = state.terminal
+        let tube = state.addTube()
+        let session = tube.terminal
         let view = session.view
         view.session = nil // Suppress the user's login shell in this test window.
         let scale = NSScreen.main?.backingScaleFactor ?? 1
@@ -75,7 +76,7 @@ struct TerminalPerformanceTests {
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Drum performance: \(mode)"
-        window.contentView = NSHostingView(rootView: CRTStage().environment(state).preferredColorScheme(.dark))
+        window.contentView = NSHostingView(rootView: CRTStage().environment(state).environment(tube).preferredColorScheme(.dark))
         window.setContentSize(size)
         window.makeKeyAndOrderFront(nil)
         let recorder = PerformanceRecorder()

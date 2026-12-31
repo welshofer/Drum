@@ -56,6 +56,7 @@ final class DrumTerminalView: AccessibleTerminalView {
     override func send(source: SwiftTerm.TerminalView, data: ArraySlice<UInt8>) {
         guard passesOnReplies, let data = corrected(data) else { return }
         Self.signposter.emitEvent("Terminal input")
+        if !keeper.isWriting { session?.hasInput = true } // While it writes, the terminal answers a program.
         super.send(source: source, data: data)
     }
 

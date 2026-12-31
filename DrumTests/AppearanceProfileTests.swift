@@ -9,7 +9,6 @@ struct AppearanceProfileTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         state.preset = .custom
         state.crt.phosphor.red = 0.13
         state.crt.phosphor.bloomRadius = 6.5
@@ -31,16 +30,12 @@ struct AppearanceProfileTests {
         #expect(imported.id != profile.id)
         #expect(imported.appearance == appearance)
         let restored = AppState(defaults: defaults)
-        defer { restored.terminal.shutdown() }
         #expect(restored.userProfiles == state.userProfiles)
         let sound = state.sound
-        let view = state.terminal.view
-        let terminal = view.getTerminal()
         state.apply(AppearanceProfile.factory[0])
         state.apply(imported)
         #expect(state.currentAppearance == appearance)
         #expect(state.sound == sound)
-        #expect(state.terminal.view === view && view.getTerminal() === terminal)
     }
 
     @Test func anUnsavedLookSurvivesTryingProfilesAndResettingTheTube() throws {
@@ -48,7 +43,6 @@ struct AppearanceProfileTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         state.apply(AppearanceProfile.factory[1])
         state.apply(AppearanceProfile.factory[2])
         state.select(.ibmVGA)
@@ -88,7 +82,6 @@ struct AppearanceProfileTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         state.crt.vignette = 0.9
         let first = try state.saveAppearance(named: "First")
         let second = try state.saveAppearance(named: "Second")
@@ -107,7 +100,6 @@ struct AppearanceProfileTests {
         state.restoreAppearance()
         #expect(state.currentAppearance == waiting)
         let relaunched = AppState(defaults: defaults)
-        defer { relaunched.terminal.shutdown() }
         #expect(relaunched.userProfiles.map(\.appearance) == [look, look])
         state.updateProfile(id: "factory.amber")
         #expect(AppearanceProfile.factory[0].appearance != state.currentAppearance)
@@ -118,7 +110,6 @@ struct AppearanceProfileTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         let tube = try state.saveAppearance(named: "Tube")
         #expect(tube.name == "Tube")
         #expect(try state.saveAppearance(named: " tube ").name == "tube 2", "Case alone is no difference")
@@ -134,7 +125,6 @@ struct AppearanceProfileTests {
         #expect(try state.saveAppearance(named: "WEISS").name == "WEISS 2")
         #expect(try state.saveAppearance(named: "WEIẞ").name == "WEIẞ 3")
         let relaunched = AppState(defaults: defaults)
-        defer { relaunched.terminal.shutdown() }
         #expect(relaunched.userProfiles == state.userProfiles)
     }
 
@@ -143,7 +133,6 @@ struct AppearanceProfileTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         let original = state.currentAppearance
         let data = try AppearanceProfileEnvelope(profile: AppearanceProfile.factory[0]).encoded()
         let malformed: [Data] = [
@@ -198,7 +187,6 @@ struct AppearanceProfileTests {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         for index in 0..<AppearanceProfile.maximumCount { try state.saveAppearance(named: "Profile \(index)") }
         #expect(throws: ProfileError.self) { try state.saveAppearance(named: "One too many") }
         state.removeAppearance(id: "factory.amber")
@@ -215,7 +203,6 @@ struct AppearanceProfileTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let key = "drum.profiles.v1"
         let original = AppState(defaults: defaults)
-        defer { original.terminal.shutdown() }
         for name in ["First", "From a newer build", "Last"] { try original.saveAppearance(named: name) }
         var records = try JSONSerialization.jsonObject(with: #require(defaults.data(forKey: key))) as! [[String: Any]]
         var appearance = records[1]["appearance"] as! [String: Any]
@@ -227,11 +214,9 @@ struct AppearanceProfileTests {
         defaults.set(stored, forKey: key)
 
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
         #expect(state.userProfiles == [original.userProfiles[0], original.userProfiles[2]])
         try state.saveAppearance(named: "Added")
         let restored = AppState(defaults: defaults)
-        defer { restored.terminal.shutdown() }
         #expect(restored.userProfiles.map(\.name) == ["First", "Last", "Added"])
         #expect(defaults.data(forKey: "drum.profiles.v1.recovery") == stored,
                 "Saving again must not destroy the record this build could not read")
@@ -240,7 +225,6 @@ struct AppearanceProfileTests {
         let damaged = Data("not JSON".utf8)
         defaults.set(damaged, forKey: key)
         let empty = AppState(defaults: defaults)
-        defer { empty.terminal.shutdown() }
         #expect(empty.userProfiles.isEmpty)
         #expect(defaults.data(forKey: "drum.profiles.v1.recovery") == damaged)
     }

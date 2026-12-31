@@ -554,7 +554,7 @@ struct TerminalRenderingTests {
         let domain = "drum.progress.tests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: domain))
         defer { defaults.removePersistentDomain(forName: domain) }
-        let state = AppState(defaults: defaults), session = state.terminal, view = session.view
+        let state = AppState(defaults: defaults), tube = state.addTube(), session = tube.terminal, view = session.view
         view.session = nil
         let window = visibleMirrorWindow()
         let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
@@ -577,7 +577,7 @@ struct TerminalRenderingTests {
         }
         func captured() throws -> [UInt8] { try colours(TerminalBitmapStore().capture(view, scale: 2, liveResize: false)) }
         func picture() throws -> [UInt8] {
-            let renderer = ImageRenderer(content: PictureStage(date: .now).environment(state).frame(width: 600, height: 300))
+            let renderer = ImageRenderer(content: PictureStage(date: .now).environment(state).environment(tube).frame(width: 600, height: 300))
             renderer.scale = 2
             return try colours(renderer.cgImage, CGPoint(x: CRTStage.inset.leading, y: CRTStage.inset.top))
         }

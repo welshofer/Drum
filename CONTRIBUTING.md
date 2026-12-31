@@ -16,7 +16,7 @@ Read [CLAUDE.md](CLAUDE.md) before changing code. The main conventions are:
 
 ## Verification
 
-Run checks from the repository root. The destination below selects your host architecture. Hosted window tests require a logged-in graphical macOS session; run them serially with other Drum UI checks.
+Run checks from the repository root. The destination below selects your host architecture. Hosted window tests require a logged-in graphical macOS session; run them serially with other Drum UI checks. Their windows are fully transparent, and take neither the keyboard nor the mouse.
 
 ```sh
 xcodegen generate

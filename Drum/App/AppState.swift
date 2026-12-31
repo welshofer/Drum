@@ -50,14 +50,14 @@ final class AppState {
     var optionAsMeta: Bool {
         didSet {
             store.save(optionAsMeta, for: .optionAsMeta)
-            terminal.view.optionSendsMeta = optionAsMeta
+            tubes.forEach(configure)
         }
     }
     /// Lines kept above the screen.
     var scrollback: Int {
         didSet {
             store.save(scrollback, for: .scrollback)
-            terminal.view.scrollback = scrollback
+            tubes.forEach(configure)
         }
     }
     static let scrollbackChoices = [500, 1_000, 5_000, 10_000]
@@ -70,17 +70,17 @@ final class AppState {
         didSet {
             store.save(sound, for: .sound)
             audio.configure(sound)
-            terminal.view.keyClicksEnabled = sound.keyClick.enabled && sound.gain(for: .keyClick) > 0
+            tubes.forEach(configure)
         }
     }
     let audio: TerminalAudio
 
-    /// Drives the power-on/off transition on the root view.
-    private(set) var isPoweredOn = false
-    /// Bumps to re-run the power-on transition (⌘R).
-    private(set) var powerCycle = 0
-
-    let terminal = TerminalSession()
+    /// One for each window and tab.
+    var tubes: [Tube] = []
+    /// The one in front, or the last one that was. Menu items are for it.
+    var current: Tube?
+    /// Tests replace this.
+    @ObservationIgnored var makeTerminal: (TerminalFolder?) -> TerminalSession = { TerminalSession(startingIn: $0) }
 
     private let store: SettingsStore
 
@@ -100,11 +100,7 @@ final class AppState {
         let lines = store.load(Int.self, for: .scrollback) ?? Self.scrollbackChoices[0]
         scrollback = Self.scrollbackChoices.contains(lines) ? lines : Self.scrollbackChoices[0]
         store.save(fontSize, for: .fontSize)
-        terminal.view.scrollback = scrollback
-        terminal.view.optionSendsMeta = optionAsMeta
         audio.configure(sound)
-        terminal.view.soundEvents = audio
-        terminal.view.keyClicksEnabled = sound.keyClick.enabled && sound.gain(for: .keyClick) > 0
     }
 
     // MARK: Phosphor
@@ -166,31 +162,6 @@ final class AppState {
 
     func removeAppearance(id: String) {
         userProfiles.removeAll { $0.id == id }
-    }
-
-    // MARK: Power
-
-    func powerOn() {
-        guard !isPoweredOn else { return }
-        withAnimation { isPoweredOn = true }
-        audio.setPoweredOn(true)
-    }
-
-    func powerOff() {
-        audio.setPoweredOn(false)
-        withAnimation { isPoweredOn = false }
-    }
-
-    /// ⌘R: 300 ms off, then 700 ms on.
-    func cyclePower() {
-        powerCycle += 1
-        let cycle = powerCycle
-        powerOff()
-        Task {
-            try? await Task.sleep(for: .milliseconds(Int(PowerOnTransition.offDuration * 1000) + 60))
-            guard cycle == powerCycle else { return }
-            powerOn()
-        }
     }
 }
 

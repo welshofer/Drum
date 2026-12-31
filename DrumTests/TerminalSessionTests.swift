@@ -211,7 +211,7 @@ struct TerminalSessionTests {
         try await wait { foreground.isBusy }
         try await wait { session.subtitle == "/usr" }
         session.shutdown()
-        #expect(!foreground.isBusy, "Or SwiftUI would ask again")
+        #expect(!foreground.isBusy, "Or closing the window would ask again")
     }
 
     @Test func resettingTidiesUpWithoutAWordToTheProgram() async throws {
@@ -368,8 +368,7 @@ struct TerminalSessionTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        state.terminal.shutdown() // No shell: the keys go to a recorder.
-        let view = state.terminal.view
+        let view = state.addTubeWithoutShell().terminal.view // The keys go to a recorder.
         let input = SentKeys()
         view.terminalDelegate = input
         var monitor: (NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)?
@@ -431,8 +430,7 @@ struct TerminalSessionTests {
         #expect(try press("l", typing: "@", 37, .keyUp).isEmpty, "It was typed, and typed characters have none")
         state.optionAsMeta = false
         let relaunched = AppState(defaults: defaults)
-        defer { relaunched.terminal.shutdown() }
-        #expect(!relaunched.optionAsMeta && !relaunched.terminal.view.optionAsMetaKey)
+        #expect(!relaunched.optionAsMeta && !relaunched.addTube().terminal.view.optionAsMetaKey)
     }
 
     /// SwiftTerm has a hidden shortcut for this. As a menu item it cannot get
@@ -956,8 +954,7 @@ struct TerminalSessionTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        defer { state.terminal.shutdown() }
-        let view = state.terminal.view
+        let view = state.addTube().terminal.view
         let terminal = view.getTerminal()
         func lines() -> [Substring] {
             String(decoding: terminal.getBufferAsData(), as: UTF8.self).split(separator: "\n")
@@ -979,8 +976,7 @@ struct TerminalSessionTests {
         for (saved, used) in [(nil, 5_000), (-3, 500), (1_000_000_000, 500)] as [(Int?, Int)] {
             if let saved { SettingsStore(defaults: defaults).save(saved, for: .scrollback) }
             let relaunched = AppState(defaults: defaults)
-            #expect(relaunched.scrollback == used && relaunched.terminal.view.getTerminal().options.scrollback == used)
-            relaunched.terminal.shutdown()
+            #expect(relaunched.scrollback == used && relaunched.addTube().terminal.view.getTerminal().options.scrollback == used)
         }
     }
 

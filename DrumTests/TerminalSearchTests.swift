@@ -334,11 +334,11 @@ struct TerminalSearchTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let state = AppState(defaults: defaults)
-        state.terminal.shutdown() // No login shell in tests.
-        let (view, search) = (state.terminal.view, state.terminal.search)
+        let tube = state.addTubeWithoutShell()
+        let (view, search) = (tube.terminal.view, tube.terminal.search)
         let window = TestWindow(contentRect: CGRect(x: 100, y: 100, width: 720, height: 360), styleMask: .titled, backing: .buffered, defer: false)
-        window.contentView = NSHostingView(rootView: RootView().environment(state))
-        defer { state.terminal.mirror.stop(); window.contentView = nil; window.close() }
+        window.contentView = NSHostingView(rootView: RootView().environment(state).environment(tube))
+        defer { tube.terminal.mirror.stop(); window.contentView = nil; window.close() }
         window.makeKeyAndOrderFront(nil)
         #expect(try await waitUntil { view.window === window && window.firstResponder === view })
         view.feed(text: "find me here\r\nand me again\r\nand me")

@@ -18,6 +18,8 @@ enum DrumBundle {
         #endif
     }
 
+    static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
     @MainActor
     static func prepareForLaunch() {
         #if SWIFT_PACKAGE
@@ -66,9 +68,10 @@ enum DrumBundle {
     #if SWIFT_PACKAGE
     @MainActor
     private static func stateNote(_ state: AppState) -> String {
-        let view = state.terminal.view
-        let mirror = state.terminal.mirror.image.map { "\($0.width)x\($0.height)" } ?? "nil"
-        return "poweredOn=\(state.isPoweredOn) crtEnabled=\(state.crt.enabled) shellRunning=\(state.terminal.isRunning)"
+        guard let tube = state.current else { return "no terminal" }
+        let view = tube.terminal.view
+        let mirror = tube.terminal.mirror.image.map { "\($0.width)x\($0.height)" } ?? "nil"
+        return "poweredOn=\(tube.isPoweredOn) crtEnabled=\(state.crt.enabled) shellRunning=\(tube.terminal.isRunning)"
             + " terminalSuperview=\(view.superview.map { String(describing: type(of: $0)) } ?? "nil")"
             + " terminalInWindow=\(view.window != nil) terminalFrame=\(view.frame.integral) mirror=\(mirror)"
     }
