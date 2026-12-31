@@ -285,6 +285,27 @@ struct TerminalRenderingTests {
                      sparse.lastDrawnArea / (view.bounds.width * view.bounds.height) * 100))
     }
 
+    /// The graphics chip reads the picture where it was drawn. Any other image is
+    /// converted first.
+    @Test func theCRTEffectDrawsThePictureLikeAnyOther() throws {
+        let view = DrumTerminalView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        view.feed(text: "plain \u{1B}[1;31mred \u{1B}[42mon green\u{1B}[0m ── ✓ 界\r\n\u{1B}[7mreversed\u{1B}[0m")
+        let picture = try #require(TerminalBitmapStore().capture(view, scale: 2, liveResize: false))
+        let context = try #require(CGContext(data: nil, width: picture.width, height: picture.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(picture, in: CGRect(x: 0, y: 0, width: picture.width, height: picture.height))
+        func drawn(_ image: CGImage?) throws -> CGImage {
+            var settings = CRTSettings()
+            settings.scale = 2
+            let renderer = ImageRenderer(content: Image(decorative: try #require(image), scale: 2).crt(settings, time: 0, liveResize: false))
+            renderer.scale = 2
+            return try #require(renderer.cgImage)
+        }
+        let result = try drawn(picture)
+        #expect(Set(pixels(result)).count > 50, "There is something in it")
+        #expect(CapturePixels.matches(result, try drawn(context.makeImage()), tolerance: 1))
+    }
+
     @Test func mirrorTracksInputSelectionResizeAndVisibilityWithoutIdleCaptures() async throws {
         let session = TerminalSession()
         let view = session.view
@@ -304,16 +325,16 @@ struct TerminalRenderingTests {
         }
         view.feed(text: "First line\r\nSecond line")
         try await Task.sleep(for: .milliseconds(250))
-        let first = try #require(session.mirror.image)
-        #expect(session.mirror.isVisible)
+        var first = session.mirror.image
+        #expect(first != nil && session.mirror.isVisible)
         #expect(!session.isRunning)
         try await Task.sleep(for: .milliseconds(650))
         #expect(session.mirror.image === first, "An unchanged terminal must not be recaptured")
 
         view.feed(text: " typed")
         try await Task.sleep(for: .milliseconds(100))
-        let typed = try #require(session.mirror.image)
-        #expect(typed !== first)
+        #expect(session.mirror.image !== first)
+        first = nil // Its buffer is free again.
         view.feed(text: " more")
         try await Task.sleep(for: .milliseconds(100))
         #expect(session.mirror.lastDrawnRect.height < view.bounds.height,
@@ -450,6 +471,81 @@ struct TerminalRenderingTests {
         view.insertText("x", replacementRange: NSRange(location: NSNotFound, length: 0))
         output("x")
         #expect(try await pixels(picture()) != pixels(plain))
+    }
+
+    /// As btop does all the time. SwiftTerm then says that it has scrolled, and
+    /// the scroll bar needs pictures for two seconds after that.
+    @Test func whatAProgramDrawsInOneGoTakesOnePicture() async throws {
+        let session = TerminalSession()
+        let view = session.view
+        view.session = nil
+        let window = visibleMirrorWindow()
+        let host = TerminalHostView(frame: CGRect(x: 0, y: 0, width: 480, height: 240))
+        host.setCRTEnabled(true, session: session)
+        host.attach(view)
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        view.session = session
+        session.mirror.start(view: view)
+        let drawing = DrawingCounter()
+        view.timingObserver = drawing
+        defer {
+            session.mirror.stop()
+            view.session = nil
+            window.close()
+        }
+        func output(_ text: String) { view.dataReceived(slice: Array(text.utf8)[...]) }
+        /// How many pictures there are in the next half second.
+        func pictures(after action: () -> Void) async throws -> Int {
+            try #require(await waitUntil { session.mirror.isVisible && session.mirror.image != nil })
+            try await Task.sleep(for: .milliseconds(2_300)) // Any scroll bar has gone.
+            drawing.captures = 0
+            action()
+            try await Task.sleep(for: .milliseconds(500))
+            return drawing.captures
+        }
+        output((0..<100).map { "line \($0)\r\n" }.joined())
+        let once = try await pictures { output("\u{1B}[?2026h\u{1B}[HCPU 7%\u{1B}[5HMemory 12%\u{1B}[?2026l") }
+        #expect((1...3).contains(once), "\(once)")
+        #expect(try await pictures { view.scrollUp(lines: 5) } > 6, "Someone has really scrolled")
+        // Some begin the next picture as soon as they have finished one.
+        view.scroll(toPosition: 1)
+        output("\u{1B}[?2026h")
+        try await Task.sleep(for: .milliseconds(100))
+        for (count, duration, expected) in [(50, 10, 5...30), (5, 150, 3...5)] {
+            drawing.captures = 0
+            for frame in 0..<count {
+                output("\u{1B}[2J\u{1B}[HFrame \(frame)\u{1B}[?2026l\u{1B}[?2026h\u{1B}[2J")
+                try await Task.sleep(for: .milliseconds(duration))
+            }
+            #expect(expected.contains(drawing.captures), "\(drawing.captures) of \(count) every \(duration) ms")
+            #expect(try Set(pixels(#require(session.mirror.image))).count > 2, "Never one that is half done")
+        }
+        output("\u{1B}[?2026l")
+        // A new line at the bottom is not the end of a picture, however long that takes.
+        for screen in ["\u{1B}[?1049h", "\u{1B}[?1049l"] {
+            output(screen + "\u{1B}[99H\r\n")
+            try await Task.sleep(for: .milliseconds(200))
+            output("\u{1B}[?2026h\u{1B}[2J\u{1B}[99H\r\n")
+            let last = session.mirror.image
+            for _ in 0..<3 {
+                try await Task.sleep(for: .milliseconds(50))
+                output("half\r\n")
+            }
+            #expect(session.mirror.image === last)
+            output("\u{1B}[?2026l")
+            #expect(try await waitUntil { session.mirror.image !== last })
+        }
+        // Without the CRT effect, people see what macOS draws of the terminal itself.
+        // With it, that would be for nothing.
+        view.needsDisplay = true
+        #expect(view.layer?.needsDisplay() == false)
+        host.setCRTEnabled(false, session: session)
+        for text in ["one", "two"] {
+            drawing.nativeDraws = 0
+            output(text)
+            #expect(try await waitUntil { drawing.nativeDraws > 0 }, "\(text)")
+        }
     }
 
     /// People look there before they open a link, so it has to be the right one.
@@ -849,4 +945,12 @@ private final class PointerEvents: NSObject, @MainActor TerminalViewDelegate {
     func hostCurrentDirectoryUpdate(source: SwiftTerm.TerminalView, directory: String?) {}
     func scrolled(source: SwiftTerm.TerminalView, position: Double) {}
     func rangeChanged(source: SwiftTerm.TerminalView, startY: Int, endY: Int) {}
+}
+
+@MainActor private final class DrawingCounter: TerminalTimingObserver {
+    var (captures, nativeDraws) = (0, 0)
+    func receivedOutput(start: TimeInterval, end: TimeInterval) {}
+    func captured(start: TimeInterval, end: TimeInterval, drawnArea: CGFloat) { captures += 1 }
+    func nativeDrawStarted(at time: TimeInterval) { nativeDraws += 1 }
+    func resized(start: TimeInterval, end: TimeInterval) {}
 }

@@ -1,5 +1,7 @@
 # Rendering performance pass — 2026-09-18
 
+Each section describes Drum at its time. How pictures are taken now is in the last one, [programs such as btop](#fourth-pass--programs-such-as-btop-2026-12-30).
+
 ## Changes
 
 - The mirror uses a window-bound `CADisplayLink` in common run-loop modes instead of sleeping 16 ms after each capture. It pauses when there is no damage and while the window is hidden or occluded. The window owns the display association because the input view is intentionally invisible.
@@ -88,3 +90,29 @@ The completed 30.75-second follow-up trace (`second-rendering.trace`, with expor
 ## Third pass — controlled comparison and image color space
 
 The earlier improvements were checkpointed in `10bb40e`. The new [repeatable benchmark and results](performance-benchmark.md) compare the actual rendering paths, include percentile/worst-case samples, and provide a recording-start handshake for Instruments. Profiling identified CPU image color conversion; drawing capture buffers directly in sRGB reduced CRT CPU usage by approximately 42% in typing and scrolling and 19% in the resize workload across three runs. Full bitmap capture remains a cost, and visible key latency/sustained 60 fps are not established by these results.
+
+## Fourth pass — programs such as btop, 2026-12-30
+
+`btop` alone kept more than one core busy. It draws in one go (synchronized output, mode 2026), and three things came together:
+
+- SwiftTerm reports a scroll after each of these updates, although nothing has moved. Drum then sampled the scroll bar for two seconds, which is as long as btop pauses. Now only a knob that has moved counts.
+- SwiftUI's renderer converted and copied every picture before the graphics chip got it, on up to 17 threads. The order of the channels made no difference. Pictures are now drawn into pixel buffers that the chip reads as they are (`CVPixelBuffer` with an IOSurface, wrapped by `VTCreateCGImageFromCVPixelBuffer`). Such an image shows whatever is in its buffer, so a buffer is drawn into again only when nobody has its image any more. Two are usually enough. Keeping one graphics context for an `NSBitmapImageRep` looks just as fast, but its images then never change.
+- AppKit also drew the transparent input view, which nobody sees while the CRT effect is on. It no longer does.
+
+A program that begins the next picture as soon as it has finished one leaves SwiftTerm and the display's clock no moment to show it. Drum then takes the picture right when one is finished, at most every 35 ms, and never one that is half done.
+
+CPU time of the whole process, Release builds in transparent windows of 1425 × 991 points at 2×, 10 seconds each, on an M5 Max with macOS 27.3:
+
+| Program | Before | After |
+| --- | ---: | ---: |
+| Idle shell | 0.1% | 0.0% |
+| btop, every 2 seconds | 127% | 2.5% |
+| btop, every 100 ms | 176% | 18% |
+| top | 4.2% | 1.6% |
+| Spinner, 10 times a second | 38% | 13% |
+| The same with synchronized output | 156% | 6% |
+| 55 lines a second, like a build | 252% | 32% |
+
+Printing 30 MB took 5.0 and 5.5 seconds before, and 4.4 and 4.6 seconds after. One window of this size needs 150 MB instead of 221 MB. Each tab in the background needs about 140 MB more, mostly for surfaces that belong to SwiftUI. Its own buffers are released, except for the picture that it comes back with.
+
+These are single runs on a machine in use. They say nothing about frame rates or the time from a key to the screen.

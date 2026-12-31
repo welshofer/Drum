@@ -43,6 +43,8 @@ final class TerminalMirror {
     /// Dirty as well, but a program may first finish what it draws in one go.
     @ObservationIgnored private var waiting = false
     @ObservationIgnored private(set) var isCapturing = false
+    /// When a program had finished something that is in no picture yet.
+    @ObservationIgnored private var finished: CFTimeInterval?
     @ObservationIgnored private var clock: TerminalDisplayClock?
     @ObservationIgnored private var windowObserver: TerminalWindowObserver?
     @ObservationIgnored private var blink: Task<Void, Never>?
@@ -106,7 +108,21 @@ final class TerminalMirror {
         guard isEnabled else { return }
         scrollerDeadline = CACurrentMediaTime() + 2
         nextScrollerRefresh = 0
-        markDirty()
+        markDirty(canWait: true)
+    }
+
+    /// A program has finished what it draws in one go. SwiftTerm and the clock show
+    /// that a moment later, but not if it is drawing again by then. For a program
+    /// without pauses that would be never, so take its picture right now.
+    func noteFinishedDrawing() {
+        guard isEnabled, isVisible, let view, !view.getTerminal().synchronizedOutputActive else { return }
+        let now = CACurrentMediaTime()
+        if let finished {
+            guard now - finished > 0.035 else { return } // Two frames, and a little.
+            bitmaps.invalidate()
+            capture(view)
+        }
+        finished = now
     }
 
     /// Only output changes the line. SwiftTerm hides it by itself, too, when no
@@ -206,7 +222,8 @@ final class TerminalMirror {
         let visible = window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
         if isVisible != visible {
             isVisible = visible
-            if visible { markDirty() }
+            // Tabs in the background keep only the picture that they come back with.
+            if visible { markDirty() } else { bitmaps.release() }
         }
         clock?.setPaused(!isEnabled || !visible || isIdle(at: CACurrentMediaTime()))
         updateCaret(from: view)
@@ -257,6 +274,7 @@ final class TerminalMirror {
             if self.scale != scale { self.scale = scale }
             dirty = false
             waiting = false
+            finished = nil
             observer?.captured(start: start, end: CACurrentMediaTime(), drawnArea: bitmaps.lastDrawnArea)
         }
         updateCaret(from: view)

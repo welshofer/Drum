@@ -33,7 +33,6 @@ That feeling is the inspiration. Drum is an independent project with its own Swi
 Drum is an early project. This is what it doesn't do, or doesn't do well:
 
 - **Windows and tabs:** Drum doesn't bring them back after you quit, and there are no split panes. All of them share the same settings, including the font size.
-- **CPU use:** some full-screen programs, such as btop, make Drum redraw the whole picture about 25 times a second while the CRT effect is on. In a large window, that keeps more than one core of an M5 Max busy. Turning the CRT effect off avoids it.
 - **Untrusted text:** don't use Drum for files or servers you don't trust. Its protection against text that is made to attack a terminal isn't complete yet.
 - **Bold and italic:** the two retro fonts don't have them.
 - **Cathode's other tricks:** adjustable bit rate, transparency, noise, flicker, and slowly fading phosphor persistence are inspirations for the future; they aren't features of Drum today.

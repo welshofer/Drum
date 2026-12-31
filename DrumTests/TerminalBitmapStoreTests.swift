@@ -7,10 +7,10 @@ struct TerminalBitmapStoreTests {
     @Test(arguments: [CGFloat(1), CGFloat(2)])
     func partialRedrawsMatchFullCapturesAndPreservePublishedImages(scale: CGFloat) throws {
         let view = PatternView(scale: scale)
-        let store = TerminalBitmapStore()
-        let original = try #require(store.capture(view, scale: scale, liveResize: false))
+        let screen = Screen(), store = screen.store
+        let original = try screen.capture(view, scale: scale)
         let originalPixels = pixels(original)
-        _ = store.capture(view, scale: scale, liveResize: false)
+        for _ in 0..<2 { _ = try screen.capture(view, scale: scale) }
 
         // These changes land in alternating buffers. Each must include damage
         // from the intervening frame as well as the current frame.
@@ -18,12 +18,41 @@ struct TerminalBitmapStoreTests {
             view.rows[row] = view.rows[row] == .red ? .blue : .red
             let rect = CGRect(x: 0, y: CGFloat(row) * 10, width: view.bounds.width, height: 10)
             store.invalidate(rect)
-            let image = try #require(store.capture(view, scale: scale, liveResize: false))
+            let image = try screen.capture(view, scale: scale)
             #expect(pixels(image) == pixels(try reference(view)))
             #expect(pixels(original) == originalPixels)
             #expect(store.lastDrawnRect.height < view.bounds.height)
         }
-        #expect(store.allocationCount == 2)
+        #expect(store.allocationCount == 3, "One of them is still in use here")
+    }
+
+    /// SwiftUI can still be drawing with an older one.
+    @Test func picturesStayAsTheyAreForAsLongAsAnyoneHasThem() throws {
+        let view = PatternView(scale: 2)
+        let screen = Screen(), store = screen.store
+        func capture(_ color: NSColor) throws -> CGImage {
+            view.rows[1] = color
+            store.invalidate(CGRect(x: 0, y: 10, width: 40, height: 10))
+            let image = try screen.capture(view, scale: 2)
+            #expect(pixels(image) == pixels(try reference(view)))
+            return image
+        }
+        let colors: [NSColor] = [.red, .green, .blue, .white, .black, .yellow, .cyan]
+        var pictures: [(image: CGImage, pixels: [UInt8])] = []
+        for color in colors {
+            let image = try capture(color)
+            pictures.append((image, pixels(image)))
+        }
+        #expect(pictures.allSatisfy { pixels($0.image) == $0.pixels })
+        // A tab goes to the background and comes back.
+        store.release()
+        _ = try capture(.magenta)
+        #expect(pictures.allSatisfy { pixels($0.image) == $0.pixels })
+        pictures.removeAll()
+        _ = try capture(.red)
+        let count = store.allocationCount
+        for color in colors { _ = try capture(color) }
+        #expect(store.allocationCount == count, "Then their buffers are used again")
     }
 
     /// SwiftTerm puts views on top for text that is being composed and for the
@@ -40,46 +69,47 @@ struct TerminalBitmapStoreTests {
         }
         let onTop = try #require(view.subviews.last).frame, top = CGRect(x: 0, y: 208, width: 480, height: 32)
         #expect(!onTop.isEmpty && !onTop.intersects(top))
-        let store = TerminalBitmapStore()
-        _ = store.capture(view, scale: 2, liveResize: false)
-        let all = try #require(store.capture(view, scale: 2, liveResize: false))
+        let screen = Screen(), store = screen.store
+        _ = try screen.capture(view, scale: 2)
+        let all = try screen.capture(view, scale: 2)
         store.invalidate(onTop)
         store.invalidate(top)
-        let parts = try #require(store.capture(view, scale: 2, liveResize: false))
+        let parts = try screen.capture(view, scale: 2)
         #expect(store.lastDrawnRects.count == 2 && pixels(parts) == pixels(all))
     }
 
     @Test(arguments: [CGFloat(1), CGFloat(2)])
     func liveResizeReusesCapacityAndCropsWithoutStretching(scale: CGFloat) throws {
         let view = PatternView(scale: scale)
-        let store = TerminalBitmapStore()
+        let screen = Screen(), store = screen.store
         for width in 41...80 {
             view.setFrameSize(CGSize(width: width, height: 40 + width % 9))
-            let image = try #require(store.capture(view, scale: scale, liveResize: true))
+            let image = try screen.capture(view, scale: scale, liveResize: true)
             #expect(image.width == width * Int(scale))
             #expect(image.height == Int(view.bounds.height * scale))
             #expect(pixels(image) == pixels(try reference(view)))
         }
         #expect(store.allocationCount == 2)
-        let settled = try #require(store.capture(view, scale: scale, liveResize: false))
-        #expect(pixels(settled) == pixels(try reference(view)))
+        for _ in 0..<4 {
+            let settled = try screen.capture(view, scale: scale)
+            #expect(pixels(settled) == pixels(try reference(view)))
+        }
         #expect(store.allocationCount == 4)
     }
 
     @Test func scaleAndFullInvalidationsReplaceEveryPixel() throws {
         let view = PatternView(scale: 1)
-        let store = TerminalBitmapStore()
-        _ = store.capture(view, scale: 1, liveResize: false)
-        _ = store.capture(view, scale: 1, liveResize: false)
+        let screen = Screen(), store = screen.store
+        for _ in 0..<2 { _ = try screen.capture(view, scale: 1) }
         view.testScale = 2
-        let image = try #require(store.capture(view, scale: 2, liveResize: false))
+        let image = try screen.capture(view, scale: 2)
         #expect(image.width == 80 && image.height == 80)
         #expect(pixels(image) == pixels(try reference(view)))
         for (color, everything) in [(NSColor.green, nil), (.blue, CGRect.infinite)] {
             view.rows = [color, color, color, color]
             store.invalidate(everything)
             for _ in 0..<2 {
-                let refreshed = try #require(store.capture(view, scale: 2, liveResize: false))
+                let refreshed = try screen.capture(view, scale: 2)
                 #expect(pixels(refreshed) == pixels(try reference(view)))
             }
         }
@@ -87,31 +117,29 @@ struct TerminalBitmapStoreTests {
 
     @Test func erasingTextClearsOldPixelsAndOutsideDamageIsHarmless() throws {
         let view = PatternView(scale: 2)
-        let store = TerminalBitmapStore()
-        _ = store.capture(view, scale: 2, liveResize: false)
-        _ = store.capture(view, scale: 2, liveResize: false)
+        let screen = Screen(), store = screen.store
+        for _ in 0..<2 { _ = try screen.capture(view, scale: 2) }
         view.rows[1] = .clear
         store.invalidate(CGRect(x: 0, y: 10, width: 40, height: 10))
-        _ = store.capture(view, scale: 2, liveResize: false)
-        let image = try #require(store.capture(view, scale: 2, liveResize: false))
+        _ = try screen.capture(view, scale: 2)
+        let image = try screen.capture(view, scale: 2)
         #expect(pixels(image) == pixels(try reference(view)))
         store.invalidate(CGRect(x: 100, y: 100, width: 10, height: 10))
-        let unchanged = try #require(store.capture(view, scale: 2, liveResize: false))
+        let unchanged = try screen.capture(view, scale: 2)
         #expect(pixels(unchanged) == pixels(image))
     }
 
     @Test(arguments: [CGFloat(1), CGFloat(2)])
     func distantRowsAndScrollbarKeepIndependentDamage(scale: CGFloat) throws {
         let view = PatternView(scale: scale)
-        let store = TerminalBitmapStore()
-        _ = store.capture(view, scale: scale, liveResize: false)
-        _ = store.capture(view, scale: scale, liveResize: false)
+        let screen = Screen(), store = screen.store
+        for _ in 0..<2 { _ = try screen.capture(view, scale: scale) }
         view.rows[0] = .blue
         view.rows[3] = .red
         store.invalidate(CGRect(x: 0, y: 0, width: 40, height: 10))
         store.invalidate(CGRect(x: 0, y: 30, width: 40, height: 10))
         for _ in 0..<2 {
-            let image = try #require(store.capture(view, scale: scale, liveResize: false))
+            let image = try screen.capture(view, scale: scale)
             #expect(pixels(image) == pixels(try reference(view)))
             #expect(store.lastDrawnRects.count == 2)
             #expect(store.lastDrawnArea == 800, "Untouched middle rows must not be redrawn")
@@ -121,7 +149,7 @@ struct TerminalBitmapStoreTests {
         store.invalidate(CGRect(x: 0, y: 10, width: 40, height: 10))
         store.invalidate(CGRect(x: 3, y: 0, width: 2, height: 40))
         for _ in 0..<2 {
-            let image = try #require(store.capture(view, scale: scale, liveResize: false))
+            let image = try screen.capture(view, scale: scale)
             #expect(pixels(image) == pixels(try reference(view)))
             #expect(store.lastDrawnRects.count == 2)
             #expect(store.lastDrawnArea == 480, "A scrollbar crossing a row must not dirty the full view")
@@ -130,19 +158,18 @@ struct TerminalBitmapStoreTests {
 
     @Test func fragmentedAndDenseDamageFallBackToFullRedraw() throws {
         let view = PatternView(scale: 1)
-        let store = TerminalBitmapStore()
-        _ = store.capture(view, scale: 1, liveResize: false)
-        _ = store.capture(view, scale: 1, liveResize: false)
+        let screen = Screen(), store = screen.store
+        for _ in 0..<2 { _ = try screen.capture(view, scale: 1) }
         for y in 0..<4 {
             for x in 0..<5 {
                 store.invalidate(CGRect(x: x * 8, y: y * 10, width: 1, height: 1))
             }
         }
-        _ = store.capture(view, scale: 1, liveResize: false)
+        _ = try screen.capture(view, scale: 1)
         #expect(store.lastDrawnRects == [view.bounds])
-        _ = store.capture(view, scale: 1, liveResize: false)
+        _ = try screen.capture(view, scale: 1)
         store.invalidate(CGRect(x: 0, y: 0, width: 40, height: 30))
-        _ = store.capture(view, scale: 1, liveResize: false)
+        _ = try screen.capture(view, scale: 1)
         #expect(store.lastDrawnRects == [view.bounds])
     }
 
@@ -166,6 +193,18 @@ struct TerminalBitmapStoreTests {
 
     private func pixels(_ image: CGImage) -> [UInt8] {
         CapturePixels.rgba(image)
+    }
+}
+
+/// Has the last picture until there is a new one.
+@MainActor
+private final class Screen {
+    let store = TerminalBitmapStore()
+    private var shown: CGImage?
+
+    func capture(_ view: NSView, scale: CGFloat, liveResize: Bool = false) throws -> CGImage {
+        shown = store.capture(view, scale: scale, liveResize: liveResize)
+        return try #require(shown)
     }
 }
 

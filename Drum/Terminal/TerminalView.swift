@@ -54,6 +54,8 @@ final class TerminalHostView: NSView {
 
     func setCRTEnabled(_ enabled: Bool, session: TerminalSession) {
         session.setCRTEnabled(enabled)
+        // Nobody sees it then, but macOS would draw everything a second time.
+        session.view.layerContentsRedrawPolicy = enabled ? .never : .duringViewResize
         let alpha: CGFloat = enabled ? 0 : 1
         if alphaValue != alpha {
             alphaValue = alpha

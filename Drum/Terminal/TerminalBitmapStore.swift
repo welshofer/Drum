@@ -1,17 +1,23 @@
 import AppKit
+import VideoToolbox
 
-/// Two reusable backing stores. Each remembers all damage since it was last
-/// displayed, so alternating buffers never resurrects an older line of text.
+/// Reusable buffers that the graphics chip can read as they are. SwiftUI converts
+/// and copies any other picture for each frame, on many threads, which takes ten
+/// times as long as drawing it. Each remembers all damage since it was last drawn
+/// into, so alternating buffers never resurrects an older line of text.
 @MainActor
 final class TerminalBitmapStore {
     private struct Slot {
-        var rep: NSBitmapImageRep?
+        var buffer: CVPixelBuffer?
+        /// Shows what is in the buffer. As long as anyone has it, that has to stay.
+        weak var image: CGImage?
         var damage: [CGRect] = []
         var redrawAll = true
     }
 
-    private var slots = [Slot(), Slot()]
-    private var index = 0
+    /// The one that was used last is last. Two are usually enough.
+    private var slots: [Slot] = []
+    private static let maxSlots = 4
     private var bounds = CGRect.zero
     private var scale: CGFloat = 0
     private(set) var allocationCount = 0
@@ -33,6 +39,9 @@ final class TerminalBitmapStore {
         }
     }
 
+    /// Images that were handed out keep their buffers.
+    func release() { slots.removeAll() }
+
     func capture(_ view: NSView, scale: CGFloat, liveResize: Bool) -> CGImage? {
         let bounds = view.bounds
         guard scale > 0, bounds.width >= 1, bounds.height >= 1 else { return nil }
@@ -45,28 +54,31 @@ final class TerminalBitmapStore {
             invalidate()
         }
 
+        if slots.count == Self.maxSlots, slots.allSatisfy({ $0.image != nil }) { slots.removeFirst() }
+        var slot = slots.firstIndex { $0.image == nil }.map { slots.remove(at: $0) } ?? Slot()
+        defer { slots.append(slot) }
         // Keep spare capacity during a drag. Afterward return to exact size.
-        let capacityWidth = liveResize ? Self.capacity(for: width) : width
-        let capacityHeight = liveResize ? Self.capacity(for: height) : height
-        for i in slots.indices {
-            let rep = slots[i].rep
-            let fits = rep.map {
-                liveResize
-                    ? $0.pixelsWide >= width && $0.pixelsHigh >= height
-                    : $0.pixelsWide == width && $0.pixelsHigh == height
-            } ?? false
-            if !fits || scaleChanged {
-                slots[i].rep = Self.makeBitmap(width: capacityWidth, height: capacityHeight, scale: scale)
-                slots[i].damage.removeAll(keepingCapacity: true)
-                slots[i].redrawAll = true
-                allocationCount += 1
-            }
+        let fits = slot.buffer.map {
+            let (hasWidth, hasHeight) = (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0))
+            return liveResize ? hasWidth >= width && hasHeight >= height : hasWidth == width && hasHeight == height
+        } ?? false
+        if !fits {
+            slot = Slot(buffer: Self.makeBuffer(width: liveResize ? Self.capacity(for: width) : width,
+                                                height: liveResize ? Self.capacity(for: height) : height))
+            allocationCount += 1
         }
 
-        let next = (index + 1) % slots.count
-        guard let rep = slots[next].rep,
-              let context = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        let damage = slots[next].redrawAll ? [bounds] : slots[next].damage
+        guard let buffer = slot.buffer, CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return nil }
+        var isLocked = true
+        defer { if isLocked { CVPixelBufferUnlockBaseAddress(buffer, []) } }
+        let bufferHeight = CVPixelBufferGetHeight(buffer)
+        guard let bitmap = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: CVPixelBufferGetWidth(buffer), height: bufferHeight,
+                                     bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: Self.colorSpace,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        bitmap.scaleBy(x: scale, y: scale)
+        let context = NSGraphicsContext(cgContext: bitmap, flipped: false)
+        let damage = slot.redrawAll ? [bounds] : slot.damage
         // Align outwards to device pixels; the terminal supplies glyph-safe
         // dirty rectangles, including dependencies between double-height rows.
         var drawRects: [CGRect] = []
@@ -95,29 +107,28 @@ final class TerminalBitmapStore {
             view.displayIgnoringOpacity(drawRect, in: context)
             context.cgContext.restoreGState()
         }
-        guard let image = rep.cgImage?.cropping(to: CGRect(
-            x: 0, y: rep.pixelsHigh - height, width: width, height: height)) else { return nil }
-        slots[next].damage.removeAll(keepingCapacity: true)
-        slots[next].redrawAll = false
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        isLocked = false
+        var image: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
+        guard let image else { return nil }
+        slot.image = image
+        slot.damage.removeAll(keepingCapacity: true)
+        slot.redrawAll = false
         lastDrawnRects = drawRects
-        index = next
-        return image
+        // The part has the whole image.
+        return bufferHeight == height && CVPixelBufferGetWidth(buffer) == width ? image
+            : image.cropping(to: CGRect(x: 0, y: bufferHeight - height, width: width, height: height))
     }
 
-    /// AppKit's caching-display factory uses Generic RGB. SwiftUI then converts
-    /// every published frame on the CPU. Draw into sRGB from the start, in the
-    /// premultiplied RGBA format. Tag the empty buffer before drawing so AppKit
-    /// performs real color conversion, not retagging
-    /// already-rendered pixels (which would change their appearance).
-    private static func makeBitmap(width: Int, height: Int, scale: CGFloat) -> NSBitmapImageRep? {
-        guard let storage = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
-                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                             isPlanar: false, colorSpaceName: .deviceRGB,
-                                             bitmapFormat: [],
-                                             bytesPerRow: 0, bitsPerPixel: 32),
-              let rep = storage.retagging(with: .sRGB) else { return nil }
-        rep.size = CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale)
-        return rep
+    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
+    private static func makeBuffer(width: Int, height: Int) -> CVPixelBuffer? {
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:], kCVPixelBufferMetalCompatibilityKey: true] as CFDictionary, &buffer)
+        if let buffer { CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate) }
+        return buffer
     }
 
     /// Merge only when the bounding box costs no more than drawing separately.

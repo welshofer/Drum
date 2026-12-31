@@ -19,6 +19,7 @@
 - The picture must never propose its own size upward (it is drawn in an `overlay` of a flexible `Color.black`) or the window would grow to fit it and the next capture would be bigger again.
 - For shaders passed `.boundingRect` (barrel, mask and flyback), accept `float4 bounds` and use `bounds.zw` for size. Keep argument types and order matched to each SwiftUI call; bloom has no bounds argument.
 - Quit uses cancel → power-off → terminate again; `.terminateLater` hangs with a main-actor `Task`.
+- An image from `TerminalBitmapStore` shows what is in its buffer. Never draw into a buffer whose image is still in use, and never replace it with an ordinary bitmap: SwiftUI converts those for each frame, on many threads.
 - SwiftUI updates menu items when their menu opens, not for shortcuts. `TerminalWindow` calls `DrumCommands.update()` first, so items may be disabled and still have one.
 - Closing a terminal means SIGHUP for its shell. SwiftTerm's `terminate()` alone leaves shells and their programs running.
 - Backing scale for the scanline period comes from `@Environment(\.displayScale)` at render time, never from persisted settings.

@@ -28,6 +28,8 @@ final class DrumTerminalView: AccessibleTerminalView {
     /// Whether the program hears from the terminal.
     var passesOnReplies = true
     var toldFocus: Bool?
+    /// Where the knob of the scroll bar is, and how large.
+    private var scrollKnob: (Double, CGFloat) = (0, 0)
 
     /// SwiftTerm's press, drag, hover, wheel and stationary modifier-hover
     /// paths all convert a window point here. View-to-view geometry and rect
@@ -134,31 +136,17 @@ final class DrumTerminalView: AccessibleTerminalView {
         observer?.resized(start: start, end: CACurrentMediaTime())
     }
 
-    override func viewWillDraw() {
-        super.viewWillDraw()
-        if session?.mirror.isEnabled == false {
-            timingObserver?.nativeDrawStarted(at: CACurrentMediaTime())
-        }
-    }
-
-    override func viewDidChangeBackingProperties() {
-        super.viewDidChangeBackingProperties()
-        session?.mirror.markDirty()
-    }
-
-    override func viewWillStartLiveResize() {
-        super.viewWillStartLiveResize()
-        session?.mirror.setLiveResizing(true)
-    }
-
-    override func viewDidEndLiveResize() {
-        super.viewDidEndLiveResize()
-        session?.mirror.setLiveResizing(false)
-    }
-
+    /// SwiftTerm calls this for each new line, and whenever a program has finished
+    /// what it draws in one go, as btop does all the time. The scroll bar only
+    /// matters if something has moved.
     override func scrolled(source: SwiftTerm.TerminalView, position: Double) {
         super.scrolled(source: source, position: position)
-        session?.mirror.noteScrollActivity()
+        let knob = (position, scrollThumbsize)
+        if knob != scrollKnob {
+            scrollKnob = knob
+            session?.mirror.noteScrollActivity()
+        }
+        session?.mirror.noteFinishedDrawing()
     }
 
     /// SwiftTerm calls setNeedsDisplay with expanded, glyph-safe rectangles
